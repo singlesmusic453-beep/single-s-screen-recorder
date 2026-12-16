@@ -67,8 +67,8 @@ public class CaptureService extends Service {
         config=Config.read(this);active=true;ready=false;paused=false;elapsed=0;finishing=false;status="Preparing capture…";
         try{
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
-            if(config.microphone())type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            if(Build.VERSION.SDK_INT>=29)startForeground(12,notification(),type);else startForeground(12,notification());
+            if(Build.VERSION.SDK_INT>=30&&config.microphone())type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            startForeground(12,notification(),type);
             Intent consent=Build.VERSION.SDK_INT>=33?i.getParcelableExtra("consent",Intent.class):i.getParcelableExtra("consent");
             if(consent==null)throw new IllegalArgumentException("Screen capture permission was not provided.");
             projection=getSystemService(MediaProjectionManager.class).getMediaProjection(i.getIntExtra("result",Activity.RESULT_CANCELED),consent);
@@ -87,7 +87,7 @@ public class CaptureService extends Service {
             ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(output,"rw");
             if(fd==null)throw new IllegalStateException("Unable to open recording.");
             wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SingleSCapture:recording");
-            wake.acquire();
+            wake.acquire(12L*60*60*1000);
             engine=new CaptureEngine(this,projection,config,size[0],size[1],metrics.densityDpi,fd,new CaptureEngine.Listener(){
                 public void ready(){main.post(()->{if(finishing)return;ready=true;status="Recording";if(config.floating&&Settings.canDrawOverlays(CaptureService.this))showBubble();broadcast();});}
                 public void finished(boolean saved,String error){main.post(()->finish(saved,error));}
@@ -122,7 +122,7 @@ public class CaptureService extends Service {
         }else Toast.makeText(this,status,Toast.LENGTH_LONG).show();
         stopSelf();
     }
-    private void broadcast(){sendBroadcast(new Intent(CHANGED).setPackage(getPackageName()));TileService.requestListeningState(this,new ComponentName(this,CaptureTile.class));}
+    private void broadcast(){TileService.requestListeningState(this,new ComponentName(this,CaptureTile.class));}
     private Notification notification(){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi=PendingIntent.getActivity(this,11,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
@@ -145,6 +145,7 @@ public class CaptureService extends Service {
             bubbleParams.gravity=Gravity.TOP|Gravity.START;bubbleParams.x=dp(12);bubbleParams.y=dp(100);
             timer.setOnTouchListener(new View.OnTouchListener(){float x,y;int ox,oy;public boolean onTouch(View v,android.view.MotionEvent e){
                 if(e.getAction()==MotionEvent.ACTION_DOWN){x=e.getRawX();y=e.getRawY();ox=bubbleParams.x;oy=bubbleParams.y;return true;}
+                if(e.getAction()==MotionEvent.ACTION_UP){v.performClick();return true;}
                 if(e.getAction()==MotionEvent.ACTION_MOVE){bubbleParams.x=Math.max(0,ox+(int)(e.getRawX()-x));bubbleParams.y=Math.max(0,oy+(int)(e.getRawY()-y));wm.updateViewLayout(bubble,bubbleParams);return true;}return true;}});
             wm.addView(bubble,bubbleParams);
         }catch(Exception e){removeBubble();}

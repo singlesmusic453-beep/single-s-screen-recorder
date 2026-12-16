@@ -25,23 +25,22 @@ public class MainActivity extends Activity {
     private LinearLayout root,body,nav;
     private TextView timer,state,record,pause;
     private int page=0;
-    private boolean launching,receiverRegistered;
+    private boolean launching;
     private Intent captureConsent;
     private AlertDialog countdownDialog;
-    private final BroadcastReceiver changes=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){refreshState();}};
+    // Session state is process-local, so no externally reachable broadcast is needed.
+    private final Runnable statusRefresh=new Runnable(){public void run(){refreshState();handler.postDelayed(this,500);}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         config=Config.read(this);
-        if(Build.VERSION.SDK_INT>=33)registerReceiver(changes,new IntentFilter(CaptureService.CHANGED),RECEIVER_NOT_EXPORTED);
-        else registerReceiver(changes,new IntentFilter(CaptureService.CHANGED));
-        receiverRegistered=true;
         page=getIntent().getBooleanExtra("library",false)?1:0;render();
         if(getIntent().getBooleanExtra("quickRecord",false))handler.postDelayed(this::begin,350);
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(i.getBooleanExtra("library",false)){page=1;render();}else if(i.getBooleanExtra("quickRecord",false)){page=0;render();begin();}}
-    @Override protected void onResume(){super.onResume();if(config!=null){config=Config.read(this);render();}}
-    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(countdownDialog!=null)countdownDialog.dismiss();if(receiverRegistered)unregisterReceiver(changes);super.onDestroy();}
+    @Override protected void onResume(){super.onResume();if(config!=null){config=Config.read(this);render();}handler.removeCallbacks(statusRefresh);handler.post(statusRefresh);}
+    @Override protected void onPause(){handler.removeCallbacks(statusRefresh);super.onPause();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(countdownDialog!=null)countdownDialog.dismiss();super.onDestroy();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private GradientDrawable rounded(int color,int radius,int stroke){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));if(stroke!=0)g.setStroke(dp(1),stroke);return g;}
     private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
