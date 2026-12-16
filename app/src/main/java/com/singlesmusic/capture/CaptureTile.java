@@ -1,5 +1,6 @@
 package com.singlesmusic.capture;
 import android.app.PendingIntent;
+import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Build;
 import android.service.quicksettings.Tile;
@@ -10,6 +11,9 @@ public class CaptureTile extends TileService {
         if(CaptureService.active){startService(new Intent(this,CaptureService.class).setAction(CaptureService.STOP));return;}
         Intent i=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("quickRecord",true);
         if(Build.VERSION.SDK_INT>=34)startActivityAndCollapse(PendingIntent.getActivity(this,44,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
-        else startActivityAndCollapse(i);
+        else openLegacy(i);
     }
+    // The PendingIntent overload only exists on API 34 and later.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private void openLegacy(Intent i){startActivityAndCollapse(i);}
 }

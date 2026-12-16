@@ -32,4 +32,4 @@ jobs:
         run: gradle --no-daemon :app:lintDebug
       - name: Print lint errors if checks fail
         if: failure()
-        run: find app/build -name lint-results-debug.txt -exec cat {} \\;
+        run: find app/build -name lint-results-debug.txt -print -exec cat '{}' +
