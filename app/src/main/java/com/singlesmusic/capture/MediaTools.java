@@ -53,6 +53,9 @@ final class MediaTools {
             HashMap<Integer,Integer> tracks=new HashMap<>();int video=-1,bufSize=1024*1024;
             for(int i=0;i<ex.getTrackCount();i++){MediaFormat f=ex.getTrackFormat(i);String mime=f.getString(MediaFormat.KEY_MIME);if(mime!=null&&(mime.startsWith("video/")||mime.startsWith("audio/"))){tracks.put(i,mux.addTrack(f));if(mime.startsWith("video/"))video=i;if(f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE))bufSize=Math.max(bufSize,f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE));}}
             if(video<0)throw new IllegalArgumentException("No video track");
+            MediaMetadataRetriever metadata=new MediaMetadataRetriever();
+            try{metadata.setDataSource(c,input);String r=metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);if(r!=null){int rotation=Integer.parseInt(r);if(rotation==90||rotation==180||rotation==270)mux.setOrientationHint(rotation);}}catch(Exception ignored){}finally{try{metadata.release();}catch(Exception ignored){}}
+
             ex.selectTrack(video);ex.seekTo(start,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);long base=ex.getSampleTime();if(base<0)throw new IllegalArgumentException("No keyframe");
             for(int track:tracks.keySet())if(track!=video)ex.selectTrack(track);
             ex.seekTo(base,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);

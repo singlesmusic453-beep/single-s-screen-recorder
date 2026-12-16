@@ -32,6 +32,8 @@ final class CaptureEngine implements Runnable {
     private MediaCodec video,aac;
     private MediaMuxer muxer;
     private Surface surface;
+    private ScreenRelay relay;
+    private int micChannels,internalChannels,outputChannels,aacKbps;
     private VirtualDisplay display;
     private AudioRecord mic,internal;
     private Thread audioThread;
@@ -59,27 +61,46 @@ final class CaptureEngine implements Runnable {
         muxer=new MediaMuxer(destination.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
         EncoderSelector.Result selected=EncoderSelector.select(config,width,height,()->stop);
         video=selected.codec;surface=selected.surface;width=selected.width;height=selected.height;activeProfile=selected.label();
+        Surface projectionSurface=surface;
+        if(selected.rotated){relay=new ScreenRelay(surface,width,height);projectionSurface=relay.input();muxer.setOrientationHint(90);}
+        outputChannels=config.channels;
         if(config.audio!=Config.NONE){
             if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
-                throw new SecurityException("Audio recording permission was not granted. Choose Silent audio or grant permission.");
-            MediaFormat af=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,SR,1);
-            af.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-            af.setInteger(MediaFormat.KEY_BIT_RATE,128000);af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,4096);
-            aac=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
-            aac.configure(af,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);aac.start();
-            AudioFormat format=new AudioFormat.Builder().setSampleRate(SR).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build();
-            int buffer=Math.max(8192,AudioRecord.getMinBufferSize(SR,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)*2);
-            if(config.microphone())mic=new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC).setAudioFormat(format).setBufferSizeInBytes(buffer).build();
-            if(config.internal()){
-                AudioPlaybackCaptureConfiguration capture=new AudioPlaybackCaptureConfiguration.Builder(projection)
-                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
-                internal=new AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture).setAudioFormat(format).setBufferSizeInBytes(buffer).build();
+                throw new SecurityException("Audio recording permission was not granted.");
+            if(config.microphone()){
+                if(outputChannels==2){try{mic=openAudio(false,2);}catch(Exception ignored){}}
+                if(mic==null)mic=openAudio(false,1);
+                micChannels=mic.getChannelCount();
             }
-            if(mic!=null&&mic.getState()!=AudioRecord.STATE_INITIALIZED||internal!=null&&internal.getState()!=AudioRecord.STATE_INITIALIZED)
-                throw new IllegalStateException("Audio source could not initialize on this device.");
-        }
+            if(config.internal()){
+                try{internal=openAudio(true,2);}
+                catch(Exception e){
+                    if(outputChannels==2)throw new IllegalStateException("Stereo internal audio is unavailable on this device. Select Mono and retry.");
+                    internal=openAudio(true,1);
+                }
+                internalChannels=internal.getChannelCount();
+                if(outputChannels==2&&internalChannels!=2)throw new IllegalStateException("This device returned a mono internal source. Choose Mono to continue.");
+            }
+            Exception last=null;
+            int[] candidates={config.audioKbps,Math.min(config.audioKbps,256),Math.min(config.audioKbps,192),128};
+            java.util.HashSet<Integer> used=new java.util.HashSet<>();
+            for(int kbps:candidates){
+                if(!used.add(kbps))continue;
+                MediaCodec candidate=null;
+                try{
+                    MediaFormat af=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,SR,outputChannels);
+                    af.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+                    af.setInteger(MediaFormat.KEY_BIT_RATE,kbps*1000);af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,8192);
+                    candidate=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+                    candidate.configure(af,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);candidate.start();aac=candidate;aacKbps=kbps;break;
+                }catch(Exception e){last=e;if(candidate!=null)try{candidate.release();}catch(Exception ignored){}}
+            }
+            if(aac==null)throw new IllegalStateException("Unable to start "+outputChannels+"-channel AAC encoder",last);
+            activeProfile+=" • "+(outputChannels==2?"Stereo":"Mono")+" "+aacKbps+" kb/s";
+            if(outputChannels==2&&micChannels==1)activeProfile+=" (mono mic)";
+        }else activeProfile+=" • Silent";
         if(stop)return;
-        display=projection.createVirtualDisplay("Single S Capture",width,height,density,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,surface,null,null);
+        display=projection.createVirtualDisplay("Single S Capture",width,height,density,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,projectionSurface,null,null);
         if(display==null)throw new IllegalStateException("Screen capture display was not created.");
         if(mic!=null||internal!=null){
             if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
@@ -89,6 +110,22 @@ final class CaptureEngine implements Runnable {
         started=SystemClock.elapsedRealtime();
         if(aac!=null){audioThread=new Thread(this::collectAudio,"capture-pcm");audioThread.start();}
         listener.ready();
+    }
+    private AudioRecord openAudio(boolean playback,int channels){
+        if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Audio recording permission was not granted.");
+        int mask=channels==2?AudioFormat.CHANNEL_IN_STEREO:AudioFormat.CHANNEL_IN_MONO;
+        AudioFormat format=new AudioFormat.Builder().setSampleRate(SR).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(mask).build();
+        int buffer=Math.max(16384,AudioRecord.getMinBufferSize(SR,mask,AudioFormat.ENCODING_PCM_16BIT)*2);
+        AudioRecord.Builder builder=new AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(buffer);
+        if(playback){
+            AudioPlaybackCaptureConfiguration capture=new AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
+            builder.setAudioPlaybackCaptureConfig(capture);
+        }else builder.setAudioSource(MediaRecorder.AudioSource.MIC);
+        AudioRecord record=builder.build();
+        if(record.getState()!=AudioRecord.STATE_INITIALIZED){record.release();throw new IllegalStateException("Audio source initialization failed");}
+        return record;
     }
     private int read(AudioRecord r,short[] b){
         if(r==null)return 0;
@@ -100,16 +137,12 @@ final class CaptureEngine implements Runnable {
     }
     private void collectAudio(){
         try{
-            short[] m=new short[CHUNK],i=new short[CHUNK];
+            short[] m=new short[CHUNK*micChannels],i=new short[CHUNK*internalChannels];
             while(!stop){
-                int a=read(mic,m),b=read(internal,i),n=Math.max(a,b);
-                if(n==0||paused||stop)continue;
-                short[] result=new short[n];
-                for(int k=0;k<n;k++){
-                    int x=k<a?m[k]:0,y=k<b?i[k]:0;
-                    int mix=mic!=null&&internal!=null?(int)((x+y)*0.65):x+y;
-                    result[k]=(short)Math.max(Short.MIN_VALUE,Math.min(Short.MAX_VALUE,mix));
-                }
+                int a=read(mic,m),b=read(internal,i);
+                if((a==0&&b==0)||paused||stop)continue;
+                short[] result=AudioMix.mix(m,a,micChannels,i,b,internalChannels,outputChannels);
+                if(result.length==0)continue;
                 if(!pcm.offer(result)){pcm.poll();pcm.offer(result);}
             }
         }catch(Exception e){if(!stop){audioError=e.getMessage();stop=true;}}
@@ -125,7 +158,7 @@ final class CaptureEngine implements Runnable {
         long ts=audioFrames*1_000_000L/SR;
         if(chunk==null){aac.queueInputBuffer(index,0,0,ts,MediaCodec.BUFFER_FLAG_END_OF_STREAM);audioEndSent=true;return;}
         pcm.poll();b.order(java.nio.ByteOrder.nativeOrder());for(short s:chunk)b.putShort(s);
-        aac.queueInputBuffer(index,0,chunk.length*2,ts,0);audioFrames+=chunk.length;
+        aac.queueInputBuffer(index,0,chunk.length*2,ts,0);audioFrames+=chunk.length/outputChannels;
     }
     private static final class Sample{
         final boolean isVideo;final byte[] bytes;final MediaCodec.BufferInfo info;
@@ -182,14 +215,15 @@ final class CaptureEngine implements Runnable {
             long stopAt=0;
             while(true){
                 if(stop){
-                    if(stopAt==0){stopAt=SystemClock.elapsedRealtime();stopAudio();if(display!=null){display.release();display=null;}}
-                    if(!videoEndSent){video.signalEndOfInputStream();videoEndSent=true;}
+                    if(stopAt==0){stopAt=SystemClock.elapsedRealtime();stopAudio();if(display!=null){display.release();display=null;}if(relay!=null)relay.requestClose();}
+                    if(!videoEndSent&&(relay==null||relay.isClosed())){video.signalEndOfInputStream();videoEndSent=true;}
                 }
+                if(relay!=null&&relay.error()!=null&&!stop)throw new IllegalStateException("GPU capture: "+relay.error());
                 if(aac!=null)feedAudio();
                 if(!videoEos)videoEos=drain(video,true);
                 if(aac!=null&&!audioEos)audioEos=drain(aac,false);
                 if(stop&&videoEos&&(aac==null||audioEos))break;
-                if(stopAt>0&&SystemClock.elapsedRealtime()-stopAt>6000)throw new IllegalStateException("Encoder did not finalize in time.");
+                if(stopAt>0&&SystemClock.elapsedRealtime()-stopAt>12000)throw new IllegalStateException("Encoder did not finalize in time.");
                 if(!stop&&config.limit>0&&elapsed()>=config.limit*60_000L)stop=true;
                 SystemClock.sleep(4);
             }
@@ -201,6 +235,7 @@ final class CaptureEngine implements Runnable {
             stop();stopAudio();
             if(audioThread!=null)try{audioThread.join(900);}catch(InterruptedException ignored){}
             if(display!=null)try{display.release();}catch(Exception ignored){}
+            if(relay!=null){relay.requestClose();relay.awaitClose();}
             if(mic!=null)try{mic.release();}catch(Exception ignored){}
             if(internal!=null)try{internal.release();}catch(Exception ignored){}
             if(video!=null)try{video.stop();video.release();}catch(Exception ignored){}

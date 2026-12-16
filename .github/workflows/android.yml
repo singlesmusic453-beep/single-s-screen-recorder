@@ -25,11 +25,15 @@ jobs:
         run: |
           javac -d /tmp/capture-profile-test app/src/main/java/com/singlesmusic/capture/ProfilePlan.java tests/ProfilePlanTest.java
           java -cp /tmp/capture-profile-test com.singlesmusic.capture.ProfilePlanTest
+      - name: Verify stereo and mono mixing
+        run: |
+          javac -d /tmp/capture-audio-test app/src/main/java/com/singlesmusic/capture/AudioMix.java tests/AudioMixTest.java
+          java -cp /tmp/capture-audio-test com.singlesmusic.capture.AudioMixTest
       - name: Compile debug APK
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Single-S-Capture-v2.0
+          name: Single-S-Capture-v3.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Run Android lint

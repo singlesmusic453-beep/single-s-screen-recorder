@@ -1,13 +1,13 @@
 # Single S Capture — Android
 
-A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. V2.0 adds adaptive codec negotiation and an updated native design; real-device verification is still required.
+A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. V3.0 adds quality-first native resolution negotiation, optional exact-size capture, transposed GPU encoder path and configurable stereo/mono AAC audio; real-device verification is still required.
 
-## Implemented in 2.0
+## Implemented in 3.0
 
 - System-authorized MediaProjection screen capture; foreground notification with pause/resume and stop/save.
-- MP4 output; adaptive hardware-first AVC/HEVC negotiation with size alignment, frame rate/bitrate fallback, and conservative default-encoder recovery.
-- Native/aspect-preserving size or presets up to 2160p (not upscaled beyond native display); 24–120 FPS requests and custom bitrate. The actual maximum depends on display and codec support.
-- Silent, microphone, eligible internal playback and mixed microphone/internal audio (48 kHz mono AAC).
+- MP4 output; AVC/HEVC negotiation prioritizing display resolution, direct or rotated GPU encoding, exact-resolution mode with no size downgrade, and explicit active bitrate/resolution. Native quality depends on device encoder support.
+- Native/aspect-preserving size or presets up to 2160p (not upscaled beyond native display); 24–120 FPS requests and custom bitrate. The actual maximum depends on display and codec support. GPU rotation is used only if transposed encoder dimensions are selected; the MP4 orientation metadata restores portrait playback.
+- Silent, microphone, eligible internal playback and mixed microphone/internal audio (48 kHz mono or stereo AAC).
 - Countdown after screen consent, optional session timeout, stop when screen turns off, optional draggable floating recording controls, Quick Settings tile.
 - Premium obsidian/coral native interface and original Single S monogram adaptive launcher icon.
 - Library with thumbnail previews, search, playback, share, rename, details and confirmed deletion.

@@ -29,6 +29,11 @@ final class ProfilePlan {
         if(requested>24)return new int[]{requested,24};
         return new int[]{Math.max(15,requested)};
     }
+    static int highFidelityBitrate(int requested,int w,int h,int fps,boolean boost){
+        // Maintain the chosen bitrate instead of reducing it silently when resolution changes.
+        long floor=(long)((double)w*h*fps*.28);
+        return (int)Math.min(100_000_000L,Math.max(requested,boost?floor:0));
+    }
     static int bitrate(int requested,int w,int h,int fps,int initialW,int initialH,int initialFps){
         double ratio=(double)w*h*fps/Math.max(1.0,(double)initialW*initialH*initialFps);
         return Math.min(requested,(int)Math.max(700_000,requested*ratio));

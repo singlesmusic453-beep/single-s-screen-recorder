@@ -90,7 +90,7 @@ public class MainActivity extends Activity {
     private void home(){
         heading("Screen recorder","");
         LinearLayout hero=card();hero.setGravity(Gravity.CENTER_HORIZONTAL);hero.setBackground(gradient(new int[]{0xFF24212C,0xFF15161F,0xFF181821},28,0xFF3B333F));hero.setPadding(dp(18),dp(17),dp(18),dp(17));
-        LinearLayout top=horizontal();TextView mode=text("Adaptive quality",12,GREEN,true);mode.setPadding(dp(11),dp(7),dp(11),dp(7));mode.setBackground(rounded(0xFF25352F,16,0));top.addView(mode);
+        LinearLayout top=horizontal();TextView mode=text(config.strict?"Exact resolution":"High-fidelity capture",12,GREEN,true);mode.setPadding(dp(11),dp(7),dp(11),dp(7));mode.setBackground(rounded(0xFF25352F,16,0));top.addView(mode);
         TextView mp4=text("MP4",12,MUTED,true);mp4.setGravity(Gravity.END);top.addView(mp4,new LinearLayout.LayoutParams(0,-2,1));add(hero,top,-2);
         gap(hero,8);orbit=new StudioIcon.RecordOrbit(this);hero.addView(orbit,new LinearLayout.LayoutParams(dp(134),dp(134)));
         timer=text("00:00:00",38,INK,false);timer.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));timer.setLetterSpacing(.04f);hero.addView(timer);gap(hero,7);
@@ -102,14 +102,14 @@ public class MainActivity extends Activity {
         LinearLayout specs=horizontal();String quality=config.resolution==0?"Native":config.resolution+"p";
         metric(specs,quality,"Resolution",()->chooseInts("Resolution",new String[]{"360p","480p","720p","1080p","1440p","2160p","Native display"},new int[]{360,480,720,1080,1440,2160,0},config.resolution,n->config.resolution=n));
         metric(specs,config.fps+" FPS","Frame rate",()->chooseInts("Frame rate",new String[]{"24 fps","30 fps","48 fps","60 fps","90 fps","120 fps"},new int[]{24,30,48,60,90,120},config.fps,n->config.fps=n));
-        metric(specs,config.mbps+" Mb/s","Bitrate",()->chooseInts("Bitrate",new String[]{"2 Mbps","4 Mbps","8 Mbps","12 Mbps","16 Mbps","20 Mbps","24 Mbps","32 Mbps"},new int[]{2,4,8,12,16,20,24,32},config.mbps,n->config.mbps=n));add(body,specs,-2);gap(body,18);
+        metric(specs,config.mbps+" Mb/s","Bitrate",()->chooseInts("Bitrate",new String[]{"4 Mbps","8 Mbps","12 Mbps","16 Mbps","24 Mbps","32 Mbps","48 Mbps","64 Mbps","80 Mbps","100 Mbps"},new int[]{4,8,12,16,24,32,48,64,80,100},config.mbps,n->config.mbps=n));add(body,specs,-2);gap(body,18);
         section("Quick controls",null,null);
-        LinearLayout options=horizontal();quick(options,"audio","Audio",audioName(config.audio),()->choice("Audio source",new String[]{"No audio","Microphone","Internal audio","Internal + microphone"},config.audio,n->config.audio=n));
+        LinearLayout options=horizontal();quick(options,"audio","Audio source",audioName(config.audio),()->choice("Audio source",new String[]{"No audio","Microphone","Internal audio","Internal + microphone"},config.audio,n->config.audio=n));
         quick(options,"timer","Countdown",config.countdown==0?"Off":config.countdown+" sec",this::seconds);add(body,options,-2);gap(body,10);
-        LinearLayout setup=card();setup.setPadding(dp(15),dp(7),dp(15),dp(7));row(setup,"Recording preset",presetName(),this::preset);row(setup,"Auto-stop",config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->config.limit=n));add(body,setup,-2);gap(body,15);
+        LinearLayout setup=card();setup.setPadding(dp(15),dp(7),dp(15),dp(7));row(setup,"Audio channels",config.channels==2?"Stereo L/R":"Mono",this::audioChannels);row(setup,"Recording preset",presetName(),this::preset);row(setup,"Auto-stop",config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->config.limit=n));add(body,setup,-2);gap(body,15);
         LinearLayout storage=horizontal();StudioIcon drive=new StudioIcon(this,"storage",MUTED);storage.addView(drive,new LinearLayout.LayoutParams(dp(21),dp(21)));TextView free=text(storageText(),12,MUTED,false);free.setPadding(dp(8),0,0,0);storage.addView(free);add(body,storage,-2);
     }
-    private String presetName(){if(config.resolution==720&&config.fps==30&&config.mbps==8)return "Balanced";if(config.resolution==480&&config.fps==30&&config.mbps==4)return "Compact";if(config.resolution==1080&&config.fps==60)return "Gameplay";if(config.resolution==1080&&config.fps==30)return "High quality";return "Custom";}
+    private String presetName(){if(config.resolution==0)return config.strict?"Native exact":"Native quality";if(config.resolution==720&&config.fps==30&&config.mbps==8)return "Balanced";if(config.resolution==480&&config.fps==30&&config.mbps==4)return "Compact";if(config.resolution==1080&&config.fps==60)return "Gameplay";if(config.resolution==1080&&config.fps==30)return "High quality";return "Custom";}
     private String storageText(){try{StatFs stats=new StatFs(Environment.getExternalStorageDirectory().getAbsolutePath());return String.format(Locale.US,"%.1f GB free  •  ~%.0f MB/min",stats.getAvailableBytes()/1e9,config.mbps*7.5);}catch(Exception e){return "Saved locally in Movies / Single S Capture";}}
     private void metric(LinearLayout l,String a,String b,Runnable on){LinearLayout c=vertical();c.setGravity(Gravity.CENTER);c.setBackground(ripple(PANEL,19,BORDER));c.setPadding(dp(5),dp(15),dp(5),dp(15));TextView n=text(a,18,INK,true);n.setGravity(Gravity.CENTER);c.addView(n);gap(c,7);c.addView(text(b,11,MUTED,false));c.setOnClickListener(v->on.run());LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);l.addView(c,p);}
     private void quick(LinearLayout l,String icon,String title,String value,Runnable on){LinearLayout c=vertical();c.setBackground(ripple(PANEL,20,BORDER));c.setPadding(dp(14),dp(13),dp(12),dp(13));StudioIcon i=new StudioIcon(this,icon,ACCENT);c.addView(i,new LinearLayout.LayoutParams(dp(24),dp(24)));gap(c,12);c.addView(text(title,12,MUTED,false));gap(c,5);TextView v=text(value,15,INK,true);v.setMaxLines(1);v.setEllipsize(TextUtils.TruncateAt.END);c.addView(v);c.setOnClickListener(w->on.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);l.addView(c,lp);}
@@ -120,19 +120,25 @@ public class MainActivity extends Activity {
     private int index(int[] items,int v){for(int i=0;i<items.length;i++)if(items[i]==v)return i;return -1;}
     private void chooseInts(String title,String[] labels,int[] values,int current,java.util.function.IntConsumer set){choice(title,labels,index(values,current),n->set.accept(values[n]));}
     private void seconds(){chooseInts("Countdown",new String[]{"Off","3 seconds","5 seconds","10 seconds"},new int[]{0,3,5,10},config.countdown,n->config.countdown=n);}
-    private void preset(){choice("Quality preset",new String[]{"Compact • 480p / 30 fps / 4 Mbps","Balanced • 720p / 30 fps / 8 Mbps","High quality • 1080p / 30 fps / 12 Mbps","Gameplay • 1080p / 60 fps / 20 Mbps","Native display • 30 fps / 24 Mbps"},-1,n->{int[] r={480,720,1080,1080,0},f={30,30,30,60,30},b={4,8,12,20,24};config.resolution=r[n];config.fps=f[n];config.mbps=b[n];});}
+    private void audioChannels(){choice("Audio channels",new String[]{"Mono (1 channel)","Stereo L/R (2 channels)"},config.channels==2?1:0,n->config.channels=n+1);}
+    private void preset(){choice("Quality preset",new String[]{"Native quality • highest compatible display resolution / 32 Mbps","Native exact • no resolution downgrade / 32 Mbps","1080p high fidelity • 30 fps / 24 Mbps","1080p gameplay • 60 fps / 48 Mbps","Balanced • 720p / 30 fps / 12 Mbps","Compact • 480p / 30 fps / 4 Mbps"},-1,n->{int[] r={0,0,1080,1080,720,480},f={30,30,30,60,30,30},b={32,32,24,48,12,4};config.resolution=r[n];config.fps=f[n];config.mbps=b[n];config.strict=n==1;config.qualityBoost=n!=5;});}
     private void settings(){
         heading("Settings","");
         LinearLayout v=card();v.addView(text("Video",18,INK,true));gap(v,8);
         row(v,"Quality preset","Select",this::preset);
         row(v,"Resolution",config.resolution==0?"Native display":config.resolution+"p",()->chooseInts("Resolution",new String[]{"360p","480p","720p","1080p","1440p","2160p","Native display"},new int[]{360,480,720,1080,1440,2160,0},config.resolution,n->config.resolution=n));
         row(v,"Frame rate",config.fps+" FPS",()->chooseInts("Frame rate",new String[]{"24 fps","30 fps","48 fps","60 fps","90 fps","120 fps"},new int[]{24,30,48,60,90,120},config.fps,n->config.fps=n));
-        row(v,"Bitrate",config.mbps+" Mbps",()->chooseInts("Bitrate",new String[]{"2 Mbps","4 Mbps","8 Mbps","12 Mbps","16 Mbps","20 Mbps","24 Mbps","32 Mbps","48 Mbps","64 Mbps"},new int[]{2,4,8,12,16,20,24,32,48,64},config.mbps,n->config.mbps=n));
+        row(v,"Bitrate",config.mbps+" Mbps",()->chooseInts("Bitrate",new String[]{"4 Mbps","8 Mbps","12 Mbps","16 Mbps","24 Mbps","32 Mbps","48 Mbps","64 Mbps","80 Mbps","100 Mbps"},new int[]{4,8,12,16,24,32,48,64,80,100},config.mbps,n->config.mbps=n));
+        toggle(v,"Exact resolution (no downgrade)",config.strict,x->config.strict=x);
+        toggle(v,"Quality-first bitrate",config.qualityBoost,x->config.qualityBoost=x);
         row(v,"Video encoder",config.hevc?"H.265 / HEVC":"H.264 / AVC",()->choice("Video encoder",new String[]{"H.264 • best compatibility","H.265 • efficient compression"},config.hevc?1:0,n->config.hevc=n==1));
         row(v,"Orientation",new String[]{"Current display","Portrait","Landscape"}[config.orientation],()->choice("Orientation",new String[]{"Current display","Portrait","Landscape"},config.orientation,n->config.orientation=n));
-        gap(v,10);TextView note=text("Adaptive engine automatically picks compatible resolution, FPS and encoder if the requested profile is unavailable.",12,GREEN,false);note.setBackground(rounded(0xFF20352D,13,0));note.setPadding(dp(12),dp(12),dp(12),dp(12));v.addView(note);gap(v,8);v.addView(text(String.format(Locale.US,"Estimated %.0f MB/min at the selected bitrate.",config.mbps*7.5),12,MUTED,false));add(body,v,-2);gap(body,14);
+        gap(v,10);TextView note=text("Native keeps your display size whenever the encoder supports it. Exact resolution refuses downscaling. Best available may lower resolution/FPS; actual profile is shown during capture.",12,GREEN,false);note.setBackground(rounded(0xFF20352D,13,0));note.setPadding(dp(12),dp(12),dp(12),dp(12));v.addView(note);gap(v,8);v.addView(text(String.format(Locale.US,"Estimated %.0f MB/min at the selected bitrate.",config.mbps*7.5),12,MUTED,false));add(body,v,-2);gap(body,14);
         LinearLayout a=card();a.addView(text("Audio & controls",18,INK,true));
         row(a,"Audio source",audioName(config.audio),()->choice("Audio source",new String[]{"Silent","Microphone","Internal audio","Internal + microphone"},config.audio,n->config.audio=n));
+        row(a,"Audio channels",config.channels==2?"Stereo L/R":"Mono",this::audioChannels);
+        row(a,"Audio bitrate",config.audioKbps+" kb/s",()->chooseInts("AAC bitrate",new String[]{"128 kb/s","192 kb/s","256 kb/s","320 kb/s"},new int[]{128,192,256,320},config.audioKbps,n->config.audioKbps=n));
+        a.addView(text("48 kHz AAC. Stereo preserves internal left/right audio; a mono-only microphone may be duplicated across both channels.",12,MUTED,false));
         row(a,"Countdown",config.countdown==0?"Off":config.countdown+" seconds",this::seconds);
         row(a,"Auto-stop",config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->config.limit=n));
         toggle(a,"Stop when screen locks",config.stopOnLock,x->config.stopOnLock=x);
@@ -145,7 +151,7 @@ public class MainActivity extends Activity {
     private void refreshState(){
         if(timer!=null)timer.setText(CaptureService.format(CaptureService.elapsed));
         if(state!=null){state.setText(CaptureService.paused?"Paused":CaptureService.status);state.setTextColor(CaptureService.status.startsWith("Capture failed")?ACCENT:MUTED);}
-        if(actualProfile!=null){actualProfile.setText(CaptureService.activeProfile.isEmpty()?"Automatic device optimization":CaptureService.activeProfile);}
+        if(actualProfile!=null){actualProfile.setText(CaptureService.activeProfile.isEmpty()?(config.strict?"Exact selected resolution":"Highest compatible resolution")+" • "+(config.audio==Config.NONE?"Silent":config.channels==2?"Stereo":"Mono"):CaptureService.activeProfile);}
         if(orbit!=null)orbit.state(CaptureService.active,CaptureService.paused);
         if(record!=null)record.setText(CaptureService.active?"Stop & save":"Start recording");
         if(pause!=null){pause.setVisibility(CaptureService.active&&CaptureService.ready?View.VISIBLE:View.GONE);pause.setText(CaptureService.paused?"Resume recording":"Pause recording");}
@@ -207,9 +213,26 @@ public class MainActivity extends Activity {
     private void clipMenu(Clip c){String[] options={"Play","Share","Rename","Trim a copy","Export frame","Extract audio (M4A)","Video details","Delete"};new AlertDialog.Builder(this).setTitle(c.name).setItems(options,(d,n)->{switch(n){case 0:preview(c);break;case 1:share(c);break;case 2:rename(c);break;case 3:trim(c);break;case 4:frame(c);break;case 5:runEdit("Extracting audio…",()->MediaTools.exportAudio(this,c.uri));break;case 6:details(c);break;case 7:delete(c);break;}}).show();}
     private void details(Clip c){
         android.media.MediaMetadataRetriever retriever=new android.media.MediaMetadataRetriever();
+        android.media.MediaExtractor extractor=new android.media.MediaExtractor();
         String details=CaptureService.format(c.ms)+"  •  "+String.format(Locale.US,"%.1f MB",c.bytes/1_000_000.0);
-        try{retriever.setDataSource(this,c.uri);String w=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH),h=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT),audio=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO);details+="\nResolution: "+w+" × "+h+"\nAudio: "+("yes".equals(audio)?"Present":"None");}
-        catch(Exception ignored){}finally{try{retriever.release();}catch(Exception ignored){}}
+        try{
+            retriever.setDataSource(this,c.uri);
+            String w=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH),h=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT),rot=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            boolean sideways="90".equals(rot)||"270".equals(rot);
+            details+="\nResolution: "+(sideways?h:w)+" × "+(sideways?w:h);
+            String br=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE);
+            if(br!=null)details+=String.format(Locale.US,"\nAverage total bitrate: %.2f Mb/s",Long.parseLong(br)/1e6);
+            extractor.setDataSource(this,c.uri,null);
+            boolean hasAudio=false;
+            for(int i=0;i<extractor.getTrackCount();i++){
+                android.media.MediaFormat f=extractor.getTrackFormat(i);String mime=f.getString(android.media.MediaFormat.KEY_MIME);
+                if(mime!=null&&mime.startsWith("audio/")){
+                    hasAudio=true;int channels=f.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT),sr=f.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE);
+                    details+="\nAudio: "+(channels==2?"Stereo (L/R)":channels==1?"Mono":channels+" channels")+" • "+sr+" Hz";
+                }
+            }
+            if(!hasAudio)details+="\nAudio: None";
+        }catch(Exception ignored){}finally{try{retriever.release();}catch(Exception ignored){}extractor.release();}
         new AlertDialog.Builder(this).setTitle(c.name).setMessage(details).setPositiveButton("Done",null).show();
     }
     private void rename(Clip c){EditText e=new EditText(this);e.setSingleLine();e.setText(c.name.replaceFirst("(?i)\\.mp4$",""));new AlertDialog.Builder(this).setTitle("Rename recording").setView(e).setPositiveButton("Save",(d,n)->{String name=e.getText().toString().trim().replaceAll("[/\\\\]","_");if(name.isEmpty())return;try{ContentValues cv=new ContentValues();cv.put(MediaStore.Video.Media.DISPLAY_NAME,name+".mp4");getContentResolver().update(c.uri,cv,null,null);render();}catch(Exception ex){toast(ex.getMessage());}}).setNegativeButton("Cancel",null).show();}
