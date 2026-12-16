@@ -26,6 +26,7 @@ final class ScreenRelay {
     private final Handler handler;
     private final CountDownLatch initialized=new CountDownLatch(1),closed=new CountDownLatch(1);
     private final int sourceW,sourceH,outputW,outputH;
+    private final CaptureTiming.FrameGate frameGate;
     private final Surface codecSurface;
     private volatile Surface captureSurface;
     private volatile boolean closing;
@@ -39,8 +40,8 @@ final class ScreenRelay {
     private final FloatBuffer vertices=buffer(new float[]{-1,-1,1,-1,-1,1,1,1});
     // For output (x,y), sample input (y, 1-x): image is rotated CCW.
     private final FloatBuffer texCoords=buffer(new float[]{0,1,0,0,1,1,1,0});
-    ScreenRelay(Surface codecSurface,int w,int h) throws Exception{
-        this.codecSurface=codecSurface;sourceW=w;sourceH=h;outputW=h;outputH=w;
+    ScreenRelay(Surface codecSurface,int w,int h,int fps) throws Exception{
+        this.codecSurface=codecSurface;sourceW=w;sourceH=h;outputW=h;outputH=w;frameGate=new CaptureTiming.FrameGate(fps);
         thread.start();handler=new Handler(thread.getLooper());
         handler.post(()->{try{init();}catch(Exception e){error=e.getMessage();cleanup();}finally{initialized.countDown();}});
         if(!initialized.await(8,TimeUnit.SECONDS)){requestClose();throw new IllegalStateException("Video GPU rotation setup timed out.");}
@@ -79,7 +80,11 @@ final class ScreenRelay {
     private void drawFrame(){
         if(closing||texture==null)return;
         try{
-            texture.updateTexImage();texture.getTransformMatrix(transform);
+            texture.updateTexImage();
+            long timestamp=texture.getTimestamp();
+            // Keep capture from drawing every refresh on 90/120 Hz displays.
+            if(!frameGate.accept(timestamp))return;
+            texture.getTransformMatrix(transform);
             GLES20.glViewport(0,0,outputW,outputH);GLES20.glUseProgram(program);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,texId);
             GLES20.glUniform1i(samplerLoc,0);GLES20.glUniformMatrix4fv(matrixLoc,1,false,transform,0);
@@ -87,7 +92,7 @@ final class ScreenRelay {
             GLES20.glEnableVertexAttribArray(positionLoc);GLES20.glVertexAttribPointer(positionLoc,2,GLES20.GL_FLOAT,false,0,vertices);
             GLES20.glEnableVertexAttribArray(uvLoc);GLES20.glVertexAttribPointer(uvLoc,2,GLES20.GL_FLOAT,false,0,texCoords);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
-            EGLExt.eglPresentationTimeANDROID(display,window,texture.getTimestamp());
+            EGLExt.eglPresentationTimeANDROID(display,window,timestamp);
             if(!EGL14.eglSwapBuffers(display,window))fail("EGL frame swap");
         }catch(RuntimeException e){error=e.getMessage();requestClose();}
     }

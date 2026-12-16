@@ -14,6 +14,7 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /** One MediaProjection per session. MediaCodec video + optional AAC, written directly to MP4. */
 final class CaptureEngine implements Runnable {
@@ -26,7 +27,8 @@ final class CaptureEngine implements Runnable {
     private volatile String activeProfile="";
     private final ParcelFileDescriptor destination;
     private final Listener listener;
-    private volatile boolean stop,paused,needKeyframe;
+    private volatile boolean stop,paused,needKeyframe,audioEos,abortAudio;
+    private volatile int pauseEpoch;
     private volatile long started,pausedAt,pausedTotal;
     private volatile String audioError;
     private MediaCodec video,aac;
@@ -37,20 +39,22 @@ final class CaptureEngine implements Runnable {
     private VirtualDisplay display;
     private AudioRecord mic,internal;
     private Thread audioThread;
-    private final ArrayBlockingQueue<short[]> pcm=new ArrayBlockingQueue<>(64);
+    private PcmSource micSource,internalSource;
+    private final Object muxLock=new Object();
     private final ArrayList<Sample> pending=new ArrayList<>();
     private long pendingBytes,videoBase=-1,videoLast=-1,audioFrames;
     private int videoTrack=-1,audioTrack=-1,videoSamples;
-    private boolean muxStarted,videoEos,audioEos,videoEndSent,audioEndSent;
+    private boolean muxStarted,videoEos,videoEndSent,audioEndSent;
     private static final int SR=48000,CHUNK=1024;
     CaptureEngine(Context context,MediaProjection p,Config c,int w,int h,int d,ParcelFileDescriptor f,Listener l){
         this.context=context.getApplicationContext();projection=p;config=c;width=w;height=h;density=d;destination=f;listener=l;
     }
     synchronized void toggle(){
         if(stop||started==0)return;
+        pauseEpoch++;
         if(paused){pausedTotal+=SystemClock.elapsedRealtime()-pausedAt;needKeyframe=true;paused=false;
             try{Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);video.setParameters(b);}catch(Exception ignored){}
-        }else{pausedAt=SystemClock.elapsedRealtime();paused=true;pcm.clear();}
+        }else{pausedAt=SystemClock.elapsedRealtime();paused=true;}
     }
     boolean paused(){return paused;}
     String profile(){return activeProfile;}
@@ -62,7 +66,7 @@ final class CaptureEngine implements Runnable {
         EncoderSelector.Result selected=EncoderSelector.select(config,width,height,()->stop);
         video=selected.codec;surface=selected.surface;width=selected.width;height=selected.height;activeProfile=selected.label();
         Surface projectionSurface=surface;
-        if(selected.rotated){relay=new ScreenRelay(surface,width,height);projectionSurface=relay.input();muxer.setOrientationHint(90);}
+        if(selected.rotated){relay=new ScreenRelay(surface,width,height,selected.fps);projectionSurface=relay.input();muxer.setOrientationHint(90);}
         outputChannels=config.channels;
         if(config.audio!=Config.NONE){
             if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
@@ -108,7 +112,11 @@ final class CaptureEngine implements Runnable {
             if(mic!=null)mic.startRecording();if(internal!=null)internal.startRecording();
         }
         started=SystemClock.elapsedRealtime();
-        if(aac!=null){audioThread=new Thread(this::collectAudio,"capture-pcm");audioThread.start();}
+        if(aac!=null){
+            if(mic!=null){micSource=new PcmSource(mic,micChannels,"mic");micSource.start();}
+            if(internal!=null){internalSource=new PcmSource(internal,internalChannels,"internal");internalSource.start();}
+            audioThread=new Thread(this::encodeAudio,"capture-aac");audioThread.start();
+        }
         listener.ready();
     }
     private AudioRecord openAudio(boolean playback,int channels){
@@ -116,7 +124,11 @@ final class CaptureEngine implements Runnable {
             throw new SecurityException("Audio recording permission was not granted.");
         int mask=channels==2?AudioFormat.CHANNEL_IN_STEREO:AudioFormat.CHANNEL_IN_MONO;
         AudioFormat format=new AudioFormat.Builder().setSampleRate(SR).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(mask).build();
-        int buffer=Math.max(16384,AudioRecord.getMinBufferSize(SR,mask,AudioFormat.ENCODING_PCM_16BIT)*2);
+        int min=AudioRecord.getMinBufferSize(SR,mask,AudioFormat.ENCODING_PCM_16BIT);
+        if(min<=0)throw new IllegalStateException("Unsupported audio capture format");
+        // At least 500 ms of native input buffering; Android minimum is only an initialization threshold.
+        int buffer=Math.max(SR*channels*2/2,min*4);
+        buffer=(buffer+channels*2-1)/(channels*2)*(channels*2);
         AudioRecord.Builder builder=new AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(buffer);
         if(playback){
             AudioPlaybackCaptureConfiguration capture=new AudioPlaybackCaptureConfiguration.Builder(projection)
@@ -127,38 +139,93 @@ final class CaptureEngine implements Runnable {
         if(record.getState()!=AudioRecord.STATE_INITIALIZED){record.release();throw new IllegalStateException("Audio source initialization failed");}
         return record;
     }
-    private int read(AudioRecord r,short[] b){
-        if(r==null)return 0;
-        int total=0;
-        while(total<b.length&&!stop){int got=r.read(b,total,b.length-total,AudioRecord.READ_BLOCKING);
-            if(got<0)throw new IllegalStateException("Audio capture interrupted ("+got+")");
-            if(got==0)break;total+=got;}
-        return total;
+    private void failAudio(String message){
+        if(audioError==null)audioError=message;
+        stop=true;
     }
-    private void collectAudio(){
+    // Separate, high-priority readers never wait for the video codec or the other audio source.
+    private final class PcmSource implements Runnable {
+        final AudioRecord record;final int channels;final String name;
+        final ArrayBlockingQueue<short[]> queue=new ArrayBlockingQueue<>(192);
+        final ArrayBlockingQueue<short[]> free=new ArrayBlockingQueue<>(193);
+        final Thread thread;
+        volatile boolean done;
+        PcmSource(AudioRecord record,int channels,String name){
+            this.record=record;this.channels=channels;this.name=name;
+            for(int n=0;n<193;n++)free.add(new short[CHUNK*channels]);
+            thread=new Thread(this,"capture-pcm-"+name);
+        }
+        void start(){thread.start();}
+        void recycle(short[] block){if(block!=null)free.offer(block);}
+        void join(){try{thread.join(1200);}catch(InterruptedException e){Thread.currentThread().interrupt();}}
+        @Override public void run(){
+            try{
+                try{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);}catch(SecurityException ignored){}
+                while(!stop){
+                    short[] block=free.poll();
+                    if(block==null){failAudio(name+" audio buffer full; try a lower FPS or bitrate");break;}
+                    int epoch=pauseEpoch,total=0;
+                    boolean wasPaused=paused;
+                    while(total<block.length&&!stop){
+                        int got=record.read(block,total,block.length-total,AudioRecord.READ_BLOCKING);
+                        if(got<0){if(!stop)throw new IllegalStateException(name+" audio interrupted ("+got+")");break;}
+                        if(got==0){SystemClock.sleep(1);continue;}
+                        total+=got;
+                    }
+                    if(total!=block.length||stop||wasPaused||paused||epoch!=pauseEpoch){recycle(block);continue;}
+                    // Never silently remove old PCM when the encoder/storage cannot keep up.
+                    if(!queue.offer(block)){recycle(block);failAudio(name+" audio buffer full; try a lower FPS or bitrate");break;}
+                }
+            }catch(Exception e){if(!stop)failAudio(e.getMessage());}
+            finally{done=true;}
+        }
+    }
+    private static boolean sourceDrained(PcmSource source){return source==null||(source.done&&source.queue.isEmpty());}
+    private static short[] take(PcmSource source)throws InterruptedException{
+        if(source==null)return null;
+        return source.queue.poll(5,TimeUnit.MILLISECONDS);
+    }
+    private void encodeAudio(){
+        short[] m=null,i=null,chunk=null;
+        int offset=0;
         try{
-            short[] m=new short[CHUNK*micChannels],i=new short[CHUNK*internalChannels];
-            while(!stop){
-                int a=read(mic,m),b=read(internal,i);
-                if((a==0&&b==0)||paused||stop)continue;
-                short[] result=AudioMix.mix(m,a,micChannels,i,b,internalChannels,outputChannels);
-                if(result.length==0)continue;
-                if(!pcm.offer(result)){pcm.poll();pcm.offer(result);}
+            while(!audioEos&&!abortAudio){
+                // Drain output even while waiting for data, independent of video and screen frame cadence.
+                audioEos=drain(aac,false);
+                if(audioEos)break;
+                if(chunk==null&&!audioEndSent){
+                    if(m==null)m=take(micSource);
+                    if(i==null)i=take(internalSource);
+                    if((m!=null||sourceDrained(micSource))&&(i!=null||sourceDrained(internalSource))){
+                        if(m!=null||i!=null){
+                            chunk=AudioMix.mix(m==null?new short[0]:m,m==null?0:m.length,micChannels,i==null?new short[0]:i,i==null?0:i.length,internalChannels,outputChannels);
+                            if(micSource!=null)micSource.recycle(m);if(internalSource!=null)internalSource.recycle(i);
+                            m=null;i=null;offset=0;
+                        }
+                    }
+                }
+                boolean finish=stop&&chunk==null&&m==null&&i==null&&sourceDrained(micSource)&&sourceDrained(internalSource);
+                if(!audioEndSent&&(chunk!=null||finish)){
+                    int index=aac.dequeueInputBuffer(5000);
+                    if(index>=0){
+                        ByteBuffer b=aac.getInputBuffer(index);
+                        if(b==null)throw new IllegalStateException("Audio encoder buffer missing");
+                        b.clear();b.order(java.nio.ByteOrder.nativeOrder());
+                        long ts=CaptureTiming.audioPts(audioFrames,SR);
+                        if(finish){aac.queueInputBuffer(index,0,0,ts,MediaCodec.BUFFER_FLAG_END_OF_STREAM);audioEndSent=true;}
+                        else{
+                            int count=CaptureTiming.fittingSamples(chunk.length-offset,b.remaining(),outputChannels);
+                            if(count<=0)throw new IllegalStateException("Audio encoder input buffer is too small");
+                            for(int j=0;j<count;j++)b.putShort(chunk[offset+j]);
+                            aac.queueInputBuffer(index,0,count*2,ts,0);
+                            audioFrames+=count/outputChannels;offset+=count;
+                            if(offset==chunk.length)chunk=null;
+                        }
+                    }
+                }else SystemClock.sleep(2);
             }
-        }catch(Exception e){if(!stop){audioError=e.getMessage();stop=true;}}
-    }
-    private void feedAudio(){
-        if(aac==null||audioEndSent)return;
-        short[] chunk=pcm.peek();
-        if(chunk==null&&!stop)return;
-        int index=aac.dequeueInputBuffer(0);if(index<0)return;
-        ByteBuffer b=aac.getInputBuffer(index);
-        if(b==null)throw new IllegalStateException("Audio buffer missing");
-        b.clear();
-        long ts=audioFrames*1_000_000L/SR;
-        if(chunk==null){aac.queueInputBuffer(index,0,0,ts,MediaCodec.BUFFER_FLAG_END_OF_STREAM);audioEndSent=true;return;}
-        pcm.poll();b.order(java.nio.ByteOrder.nativeOrder());for(short s:chunk)b.putShort(s);
-        aac.queueInputBuffer(index,0,chunk.length*2,ts,0);audioFrames+=chunk.length/outputChannels;
+        }catch(Exception e){failAudio(e.getMessage());audioEos=true;}
+        finally{if(micSource!=null)micSource.recycle(m);if(internalSource!=null)internalSource.recycle(i);}
     }
     private static final class Sample{
         final boolean isVideo;final byte[] bytes;final MediaCodec.BufferInfo info;
@@ -183,7 +250,7 @@ final class CaptureEngine implements Runnable {
             int n=codec.dequeueOutputBuffer(info,0);
             if(n==MediaCodec.INFO_TRY_AGAIN_LATER)return false;
             if(n==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
-                int track=muxer.addTrack(codec.getOutputFormat());if(v)videoTrack=track;else audioTrack=track;startMuxIfReady();continue;
+                synchronized(muxLock){int track=muxer.addTrack(codec.getOutputFormat());if(v)videoTrack=track;else audioTrack=track;startMuxIfReady();}continue;
             }
             if(n<0)continue;
             boolean eos=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;
@@ -198,8 +265,18 @@ final class CaptureEngine implements Runnable {
                             long adjusted=pts-videoBase-pausedTotal*1000;
                             pts=Math.max(videoLast+1,Math.max(0,adjusted));videoLast=pts;
                         }
-                        Sample s=new Sample(v,bytes,info,pts);
-                        if(muxStarted)write(s);else{pending.add(s);pendingBytes+=s.bytes.length;if(pendingBytes>48_000_000)throw new IllegalStateException("Encoder could not initialize both tracks.");}
+                        synchronized(muxLock){
+                            if(muxStarted){
+                                // Write straight from the codec output: no video-sized byte[] allocation per frame.
+                                MediaCodec.BufferInfo adjusted=new MediaCodec.BufferInfo();
+                                adjusted.set(info.offset,info.size,pts,info.flags&~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                muxer.writeSampleData(v?videoTrack:audioTrack,bytes,adjusted);
+                                if(v)videoSamples++;
+                            }else{
+                                Sample s=new Sample(v,bytes,info,pts);pending.add(s);pendingBytes+=s.bytes.length;
+                                if(pendingBytes>48_000_000)throw new IllegalStateException("Encoder could not initialize both tracks.");
+                            }
+                        }
                     }
                 }
             }finally{codec.releaseOutputBuffer(n,false);}
@@ -219,21 +296,20 @@ final class CaptureEngine implements Runnable {
                     if(!videoEndSent&&(relay==null||relay.isClosed())){video.signalEndOfInputStream();videoEndSent=true;}
                 }
                 if(relay!=null&&relay.error()!=null&&!stop)throw new IllegalStateException("GPU capture: "+relay.error());
-                if(aac!=null)feedAudio();
                 if(!videoEos)videoEos=drain(video,true);
-                if(aac!=null&&!audioEos)audioEos=drain(aac,false);
                 if(stop&&videoEos&&(aac==null||audioEos))break;
                 if(stopAt>0&&SystemClock.elapsedRealtime()-stopAt>12000)throw new IllegalStateException("Encoder did not finalize in time.");
                 if(!stop&&config.limit>0&&elapsed()>=config.limit*60_000L)stop=true;
                 SystemClock.sleep(4);
             }
             if(!muxStarted||videoSamples==0)throw new IllegalStateException("No video frames captured.");
-            muxer.stop();muxStarted=false;saved=true;
+            synchronized(muxLock){muxer.stop();muxStarted=false;}saved=true;
             if(audioError!=null)error="Audio interrupted: "+audioError;
         }catch(Exception e){error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
         finally{
-            stop();stopAudio();
-            if(audioThread!=null)try{audioThread.join(900);}catch(InterruptedException ignored){}
+            abortAudio=true;stop();stopAudio();
+            if(micSource!=null)micSource.join();if(internalSource!=null)internalSource.join();
+            if(audioThread!=null)try{audioThread.join(2000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
             if(display!=null)try{display.release();}catch(Exception ignored){}
             if(relay!=null){relay.requestClose();relay.awaitClose();}
             if(mic!=null)try{mic.release();}catch(Exception ignored){}

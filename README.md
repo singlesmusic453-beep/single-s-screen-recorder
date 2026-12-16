@@ -2,7 +2,15 @@
 
 A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. V3.0 adds quality-first native resolution negotiation, optional exact-size capture, transposed GPU encoder path and configurable stereo/mono AAC audio; real-device verification is still required.
 
-## Implemented in 3.0
+## V4.0 smooth capture update
+
+- Hardware-only video negotiation; no software encoder fallback. Native smooth defaults to 30 FPS / 16 Mbps; higher quality presets and manual controls remain available.
+- Explicit surface encoder FPS cap, GPU rotation pacing, no B-frame reordering request, and direct codec-to-muxer buffer writes after initialization.
+- Separate high-priority PCM capture readers, larger native buffers, bounded reusable PCM block pools, independent AAC encoder thread, and serialized MP4 muxer operations. Saturated audio queues stop with an explicit warning instead of silently dropping samples.
+- Automatic native smooth migration for the old standard native preset; mono/stereo selections remain available. Local preview starts after preparation and can delegate playback to the device player.
+- Validate on target phones: smooth native video, sustained stereo music, high-refresh display, mixed audio, pause/resume and long sessions. No device testing is performed by CI.
+
+## Implemented in 3.0 and retained
 
 - System-authorized MediaProjection screen capture; foreground notification with pause/resume and stop/save.
 - MP4 output; AVC/HEVC negotiation prioritizing display resolution, direct or rotated GPU encoding, exact-resolution mode with no size downgrade, and explicit active bitrate/resolution. Native quality depends on device encoder support.

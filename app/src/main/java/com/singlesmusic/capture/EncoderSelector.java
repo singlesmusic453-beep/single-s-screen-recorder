@@ -13,7 +13,7 @@ final class EncoderSelector {
     static final class Result {
         final MediaCodec codec;final Surface surface;final int width,height,fps,bitrate;final String mime;final boolean rotated,hardware;
         Result(MediaCodec c,Surface s,int w,int h,int f,int b,String m,boolean rot,boolean hw){codec=c;surface=s;width=w;height=h;fps=f;bitrate=b;mime=m;rotated=rot;hardware=hw;}
-        String label(){return width+"×"+height+" • "+fps+" fps • "+String.format(Locale.US,"%.1f Mb/s",bitrate/1e6)+" • "+(mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC)?"HEVC":"AVC");}
+        String label(){return width+"×"+height+" • "+fps+" fps • "+String.format(Locale.US,"%.1f Mb/s",bitrate/1e6)+" • HW "+(mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC)?"HEVC":"AVC");}
     }
     private static final class Candidate {
         final String name,mime;final int w,h,fps,bitrate;final boolean rotate,hw,reported,vbr;
@@ -34,6 +34,8 @@ final class EncoderSelector {
                 for(MediaCodecInfo info:all){
                     if(!info.isEncoder()||info.isAlias())continue;
                     boolean hw=info.isHardwareAccelerated();
+                    // A software encoder competes with the game/audio mixer for CPU and can stall recording.
+                    if(!hw)continue;
                     MediaCodecInfo.CodecCapabilities caps;
                     try{caps=info.getCapabilitiesForType(mime);}catch(RuntimeException e){continue;}
                     boolean supportsSurface=false;
@@ -83,23 +85,8 @@ final class EncoderSelector {
                 if(++attempts>=32)break;
             }
         }
-        if(!cfg.strict){
-            // Conservative direct default encoder fallback; do not automatically reduce requested bitrate.
-            for(ProfilePlan.Size size:sizes){
-                if(Math.max(size.width,size.height)>1280||Math.max(size.width,size.height)<480)continue;
-                if(cancel.canceled())throw new IllegalStateException("Recording canceled");
-                for(boolean rot:new boolean[]{false,true}){
-                    int w=ProfilePlan.alignDown(rot?size.height:size.width,16),h=ProfilePlan.alignDown(rot?size.width:size.height,16);
-                    if(w<128||h<128)continue;
-                    int br=ProfilePlan.highFidelityBitrate(cfg.mbps*1_000_000,w,h,30,cfg.qualityBoost);
-                    Result r=attempt(new Candidate(null,MediaFormat.MIMETYPE_VIDEO_AVC,w,h,30,br,rot,true,false,false));
-                    if(r==null)r=attempt(new Candidate(null,MediaFormat.MIMETYPE_VIDEO_AVC,w,h,30,8_000_000,rot,true,false,false));
-                    if(r!=null)return r;
-                }
-            }
-        }
         if(cfg.strict)throw new IllegalStateException("The device encoder cannot start "+initialW+"×"+initialH+" at this profile. Disable Exact resolution or lower FPS.");
-        throw new IllegalStateException("No compatible video encoder could start. Close other camera or recorder apps and retry.");
+        throw new IllegalStateException("No compatible hardware video encoder could start. Close other camera or recorder apps and retry.");
     }
     private static Result attempt(Candidate candidate){
         MediaCodec codec=null;Surface surface=null;boolean started=false;
@@ -108,7 +95,11 @@ final class EncoderSelector {
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             f.setInteger(MediaFormat.KEY_FRAME_RATE,candidate.fps);
             f.setInteger(MediaFormat.KEY_BIT_RATE,candidate.bitrate);
-            f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
+            f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2);
+            // KEY_FRAME_RATE is a target, not an input cap. Limit high-refresh display frames explicitly.
+            f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,candidate.fps);
+            f.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
+            f.setInteger(MediaFormat.KEY_PRIORITY,0);
             if(candidate.vbr)f.setInteger(MediaFormat.KEY_BITRATE_MODE,MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
             codec=candidate.name==null?MediaCodec.createEncoderByType(candidate.mime):MediaCodec.createByCodecName(candidate.name);
             codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);surface=codec.createInputSurface();codec.start();started=true;
