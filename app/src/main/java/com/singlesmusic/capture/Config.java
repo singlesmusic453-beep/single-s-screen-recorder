@@ -7,12 +7,12 @@ import android.util.DisplayMetrics;
 
 final class Config {
     static final int NONE=0, MIC=1, INTERNAL=2, BOTH=3;
-    int resolution=1080, fps=30, mbps=12, audio=INTERNAL, countdown=3, orientation=0, limit=0;
+    int resolution=720, fps=30, mbps=8, audio=INTERNAL, countdown=3, orientation=0, limit=0;
     boolean hevc=false, floating=false, stopOnLock=true;
     static Config read(Context c) {
         SharedPreferences p=c.getSharedPreferences("capture",0);
         Config x=new Config();
-        x.resolution=p.getInt("resolution",1080); x.fps=p.getInt("fps",30); x.mbps=p.getInt("mbps",12);
+        x.resolution=p.getInt("resolution",720); x.fps=p.getInt("fps",30); x.mbps=p.getInt("mbps",8);
         x.audio=p.getInt("audio",INTERNAL); x.countdown=p.getInt("countdown",3); x.orientation=p.getInt("orientation",0);
         x.limit=p.getInt("limit",0); x.hevc=p.getBoolean("hevc",false); x.floating=p.getBoolean("floating",false); x.stopOnLock=p.getBoolean("stopOnLock",true);
         return x;

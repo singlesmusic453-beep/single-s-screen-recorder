@@ -7,6 +7,11 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.drawable.RippleDrawable;
+import android.text.TextUtils;
+import android.util.LruCache;
+import android.util.Size;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
@@ -19,11 +24,15 @@ import android.widget.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    static final int BG=0xFF101014, PANEL=0xFF1A1A21, BORDER=0xFF303039, INK=0xFFF5F4F7, MUTED=0xFF9999AA, ACCENT=0xFFFF645E;
+    static final int BG=0xFF0C0D12, PANEL=0xFF181921, BORDER=0xFF2A2C36, INK=0xFFF5F3F5, MUTED=0xFFA2A3B0, ACCENT=0xFFFF666A;
+    static final int SOFT=0xFF22232D, GREEN=0xFF91DCB4;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Config config;
     private LinearLayout root,body,nav;
-    private TextView timer,state,record,pause;
+    private TextView timer,state,record,pause,actualProfile;
+    private StudioIcon.RecordOrbit orbit;
+    private final java.util.concurrent.ExecutorService imageWorker=java.util.concurrent.Executors.newFixedThreadPool(2);
+    private final LruCache<String,Bitmap> thumbs=new LruCache<>(40);
     private int page=0;
     private boolean launching;
     private Intent captureConsent;
@@ -40,57 +49,71 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(i.getBooleanExtra("library",false)){page=1;render();}else if(i.getBooleanExtra("quickRecord",false)){page=0;render();begin();}}
     @Override protected void onResume(){super.onResume();if(config!=null){config=Config.read(this);render();}handler.removeCallbacks(statusRefresh);handler.post(statusRefresh);}
     @Override protected void onPause(){handler.removeCallbacks(statusRefresh);super.onPause();}
-    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(countdownDialog!=null)countdownDialog.dismiss();super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(countdownDialog!=null)countdownDialog.dismiss();imageWorker.shutdownNow();super.onDestroy();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private GradientDrawable rounded(int color,int radius,int stroke){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));if(stroke!=0)g.setStroke(dp(1),stroke);return g;}
+    private RippleDrawable ripple(int color,int radius,int stroke){return new RippleDrawable(ColorStateList.valueOf(0x24FFFFFF),rounded(color,radius,stroke),rounded(Color.WHITE,radius,0));}
+    private GradientDrawable gradient(int[] colors,int radius,int stroke){GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors);g.setCornerRadius(dp(radius));if(stroke!=0)g.setStroke(dp(1),stroke);return g;}
     private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout horizontal(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setIncludeFontPadding(false);return t;}
     private void gap(LinearLayout l,int h){View v=new View(this);l.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
     private void add(LinearLayout l,View v,int height){l.addView(v,new LinearLayout.LayoutParams(-1,height<0?height:dp(height)));}
-    private TextView button(String label,int color,Runnable action){TextView t=text(label,15,color==ACCENT?0xFF1D1113:INK,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(12),dp(12),dp(12));t.setBackground(rounded(color,18,color==PANEL?BORDER:0));t.setOnClickListener(v->action.run());return t;}
-    private LinearLayout card(){LinearLayout l=vertical();l.setBackground(rounded(PANEL,24,BORDER));l.setPadding(dp(18),dp(18),dp(18),dp(18));return l;}
+    private TextView button(String label,int color,Runnable action){TextView t=text(label,15,color==ACCENT?0xFF1D1113:INK,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(12),dp(12),dp(12));t.setBackground(ripple(color,18,color==PANEL?BORDER:0));t.setOnClickListener(v->action.run());return t;}
+    private LinearLayout card(){LinearLayout l=vertical();l.setBackground(rounded(PANEL,23,BORDER));l.setPadding(dp(18),dp(18),dp(18),dp(18));return l;}
     private void render(){
         root=vertical();root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);}return insets;});
         if(Build.VERSION.SDK_INT<35)root.setOnApplyWindowInsetsListener(null);
         setContentView(root);
         root.requestApplyInsets();
-        LinearLayout header=horizontal();header.setPadding(dp(22),dp(16),dp(22),dp(14));
-        ImageView logo=new ImageView(this);logo.setImageResource(com.singlesmusic.capture.R.drawable.ic_capture);header.addView(logo,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        LinearLayout brand=vertical();brand.setPadding(dp(12),0,0,0);brand.addView(text("Single S",14,MUTED,true));gap(brand,4);brand.addView(text("CAPTURE",22,INK,true));header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        TextView v=text("v1.0",12,MUTED,false);header.addView(v);add(root,header,-2);
+        LinearLayout header=horizontal();header.setPadding(dp(20),dp(12),dp(20),dp(12));
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_brand);header.addView(logo,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        LinearLayout brand=vertical();brand.setPadding(dp(11),0,0,0);TextView brandName=text("CAPTURE",22,INK,true);brandName.setLetterSpacing(.06f);brand.addView(brandName);
+        gap(brand,4);brand.addView(text("SINGLE S MUSIC",10,MUTED,true));header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout local=horizontal();local.setPadding(dp(9),dp(7),dp(9),dp(7));local.setBackground(rounded(SOFT,20,0));
+        StudioIcon shield=new StudioIcon(this,"shield",GREEN);local.addView(shield,new LinearLayout.LayoutParams(dp(17),dp(17)));TextView device=text("On-device",11,GREEN,true);device.setPadding(dp(5),0,0,0);local.addView(device);header.addView(local);add(root,header,-2);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);
-        body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        timer=null;state=null;record=null;pause=null;
+        body=vertical();body.setPadding(dp(19),dp(7),dp(19),dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        timer=null;state=null;record=null;pause=null;actualProfile=null;orbit=null;
         if(page==0)home();else if(page==1)library();else settings();
-        nav=horizontal();nav.setPadding(dp(12),dp(8),dp(12),dp(11));nav.setBackgroundColor(0xFF15151A);
-        String[] labels={"Capture","Library","Settings"},glyphs={"◉","▣","⚙"};
+        nav=horizontal();nav.setPadding(dp(12),dp(7),dp(12),dp(7));nav.setBackgroundColor(0xFF13141B);
+        String[] labels={"Capture","Library","Settings"},glyphs={"capture","library","settings"};
         for(int j=0;j<3;j++){final int p=j;LinearLayout item=vertical();item.setGravity(Gravity.CENTER);int col=j==page?ACCENT:MUTED;
-            TextView icon=text(glyphs[j],23,col,true);icon.setGravity(Gravity.CENTER);item.addView(icon);gap(item,6);
-            TextView l=text(labels[j],12,col,true);item.addView(l);item.setOnClickListener(w->{page=p;render();});nav.addView(item,new LinearLayout.LayoutParams(0,dp(62),1));}
+            LinearLayout iconWrap=vertical();iconWrap.setGravity(Gravity.CENTER);if(j==page)iconWrap.setBackground(rounded(0xFF39232E,18,0));
+            StudioIcon icon=new StudioIcon(this,glyphs[j],col);iconWrap.addView(icon,new LinearLayout.LayoutParams(dp(24),dp(24)));item.addView(iconWrap,new LinearLayout.LayoutParams(dp(60),dp(34)));
+            gap(item,4);TextView l=text(labels[j],12,col,true);item.addView(l);item.setOnClickListener(w->{if(page!=p){page=p;render();}});item.setContentDescription(labels[j]);nav.addView(item,new LinearLayout.LayoutParams(0,dp(62),1));}
         add(root,nav,-2);refreshState();
     }
-    private void heading(String title,String sub){body.addView(text(title,32,INK,true));gap(body,7);body.addView(text(sub,14,MUTED,false));gap(body,22);}
+    private void heading(String title,String sub){body.addView(text(title,29,INK,true));if(!sub.isEmpty()){gap(body,6);body.addView(text(sub,14,MUTED,false));}gap(body,18);}
+    private void section(String title,String action,Runnable on){LinearLayout line=horizontal();line.addView(text(title,17,INK,true),new LinearLayout.LayoutParams(0,-2,1));if(action!=null){TextView a=text(action,13,ACCENT,true);a.setPadding(dp(8),dp(8),0,dp(8));a.setOnClickListener(v->on.run());line.addView(a);}add(body,line,-2);gap(body,10);}
     private void home(){
-        heading("Screen capture","Create clean, high-quality recordings.");
-        LinearLayout hero=card();hero.setGravity(Gravity.CENTER_HORIZONTAL);hero.setPadding(dp(20),dp(25),dp(20),dp(20));
-        TextView label=text("SCREEN RECORDER",12,MUTED,true);label.setLetterSpacing(.12f);hero.addView(label);gap(hero,20);
-        View outer=new View(this);GradientDrawable ring=new GradientDrawable();ring.setShape(GradientDrawable.OVAL);ring.setColor(0xFF342126);ring.setStroke(dp(2),ACCENT);outer.setBackground(ring);hero.addView(outer,new LinearLayout.LayoutParams(dp(76),dp(76)));
-        gap(hero,18);timer=text("00:00:00",42,INK,true);timer.setTypeface(Typeface.create("monospace",Typeface.NORMAL));hero.addView(timer);gap(hero,8);state=text("Ready to record",14,MUTED,false);state.setGravity(Gravity.CENTER);hero.addView(state);gap(hero,24);
-        record=button("●   Start recording",ACCENT,()->{if(CaptureService.active)send(CaptureService.STOP);else begin();});add(hero,record,56);
-        gap(hero,10);pause=button("Pause",PANEL,()->send(CaptureService.PAUSE));add(hero,pause,48);
-        add(body,hero,-2);gap(body,22);
-        LinearLayout specs=horizontal();
-        String quality=config.resolution==0?"Native":config.resolution+"p";
-        metric(specs,quality,"Resolution");metric(specs,config.fps+" FPS","Frame rate");metric(specs,config.mbps+" Mbps","Bitrate");add(body,specs,-2);gap(body,20);
-        body.addView(text("Recording setup",19,INK,true));gap(body,12);
-        LinearLayout setup=card();row(setup,"Audio source",audioName(config.audio),()->choice("Audio source",new String[]{"No audio","Microphone","Internal audio","Internal + microphone"},config.audio,n->config.audio=n));
-        row(setup,"Quality preset","Customize",()->preset());row(setup,"Countdown",config.countdown==0?"Off":config.countdown+" seconds",()->seconds());row(setup,"More settings","→",()->{page=2;render();});
-        add(body,setup,-2);gap(body,12);body.addView(text("Recordings stay on your device. Screen capture always requires Android permission.",12,MUTED,false));
+        heading("Screen recorder","");
+        LinearLayout hero=card();hero.setGravity(Gravity.CENTER_HORIZONTAL);hero.setBackground(gradient(new int[]{0xFF24212C,0xFF15161F,0xFF181821},28,0xFF3B333F));hero.setPadding(dp(18),dp(17),dp(18),dp(17));
+        LinearLayout top=horizontal();TextView mode=text("Adaptive quality",12,GREEN,true);mode.setPadding(dp(11),dp(7),dp(11),dp(7));mode.setBackground(rounded(0xFF25352F,16,0));top.addView(mode);
+        TextView mp4=text("MP4",12,MUTED,true);mp4.setGravity(Gravity.END);top.addView(mp4,new LinearLayout.LayoutParams(0,-2,1));add(hero,top,-2);
+        gap(hero,8);orbit=new StudioIcon.RecordOrbit(this);hero.addView(orbit,new LinearLayout.LayoutParams(dp(134),dp(134)));
+        timer=text("00:00:00",38,INK,false);timer.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));timer.setLetterSpacing(.04f);hero.addView(timer);gap(hero,7);
+        state=text("Ready to record",13,MUTED,false);state.setGravity(Gravity.CENTER);hero.addView(state);
+        actualProfile=text("",12,GREEN,true);actualProfile.setGravity(Gravity.CENTER);gap(hero,5);hero.addView(actualProfile);
+        gap(hero,16);record=button("Start recording",ACCENT,()->{if(CaptureService.active)send(CaptureService.STOP);else begin();});add(hero,record,54);
+        gap(hero,8);pause=button("Pause",SOFT,()->send(CaptureService.PAUSE));add(hero,pause,46);add(body,hero,-2);gap(body,19);
+        section("Video quality","Customize",()->{page=2;render();});
+        LinearLayout specs=horizontal();String quality=config.resolution==0?"Native":config.resolution+"p";
+        metric(specs,quality,"Resolution",()->chooseInts("Resolution",new String[]{"360p","480p","720p","1080p","1440p","2160p","Native display"},new int[]{360,480,720,1080,1440,2160,0},config.resolution,n->config.resolution=n));
+        metric(specs,config.fps+" FPS","Frame rate",()->chooseInts("Frame rate",new String[]{"24 fps","30 fps","48 fps","60 fps","90 fps","120 fps"},new int[]{24,30,48,60,90,120},config.fps,n->config.fps=n));
+        metric(specs,config.mbps+" Mb/s","Bitrate",()->chooseInts("Bitrate",new String[]{"2 Mbps","4 Mbps","8 Mbps","12 Mbps","16 Mbps","20 Mbps","24 Mbps","32 Mbps"},new int[]{2,4,8,12,16,20,24,32},config.mbps,n->config.mbps=n));add(body,specs,-2);gap(body,18);
+        section("Quick controls",null,null);
+        LinearLayout options=horizontal();quick(options,"audio","Audio",audioName(config.audio),()->choice("Audio source",new String[]{"No audio","Microphone","Internal audio","Internal + microphone"},config.audio,n->config.audio=n));
+        quick(options,"timer","Countdown",config.countdown==0?"Off":config.countdown+" sec",this::seconds);add(body,options,-2);gap(body,10);
+        LinearLayout setup=card();setup.setPadding(dp(15),dp(7),dp(15),dp(7));row(setup,"Recording preset",presetName(),this::preset);row(setup,"Auto-stop",config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->config.limit=n));add(body,setup,-2);gap(body,15);
+        LinearLayout storage=horizontal();StudioIcon drive=new StudioIcon(this,"storage",MUTED);storage.addView(drive,new LinearLayout.LayoutParams(dp(21),dp(21)));TextView free=text(storageText(),12,MUTED,false);free.setPadding(dp(8),0,0,0);storage.addView(free);add(body,storage,-2);
     }
-    private void metric(LinearLayout l,String a,String b){LinearLayout c=card();c.setGravity(Gravity.CENTER);c.setPadding(dp(5),dp(14),dp(5),dp(14));TextView n=text(a,17,INK,true);n.setGravity(Gravity.CENTER);c.addView(n);gap(c,6);c.addView(text(b,11,MUTED,false));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);l.addView(c,p);}
-    private void row(LinearLayout l,String a,String b,Runnable r){LinearLayout line=horizontal();line.setMinimumHeight(dp(54));TextView label=text(a,15,INK,true);line.addView(label,new LinearLayout.LayoutParams(0,-2,1));TextView detail=text(b,13,MUTED,false);detail.setGravity(Gravity.END);line.addView(detail,new LinearLayout.LayoutParams(-2,-2));line.setOnClickListener(v->r.run());add(l,line,-2);}
+    private String presetName(){if(config.resolution==720&&config.fps==30&&config.mbps==8)return "Balanced";if(config.resolution==480&&config.fps==30&&config.mbps==4)return "Compact";if(config.resolution==1080&&config.fps==60)return "Gameplay";if(config.resolution==1080&&config.fps==30)return "High quality";return "Custom";}
+    private String storageText(){try{StatFs stats=new StatFs(Environment.getExternalStorageDirectory().getAbsolutePath());return String.format(Locale.US,"%.1f GB free  •  ~%.0f MB/min",stats.getAvailableBytes()/1e9,config.mbps*7.5);}catch(Exception e){return "Saved locally in Movies / Single S Capture";}}
+    private void metric(LinearLayout l,String a,String b,Runnable on){LinearLayout c=vertical();c.setGravity(Gravity.CENTER);c.setBackground(ripple(PANEL,19,BORDER));c.setPadding(dp(5),dp(15),dp(5),dp(15));TextView n=text(a,18,INK,true);n.setGravity(Gravity.CENTER);c.addView(n);gap(c,7);c.addView(text(b,11,MUTED,false));c.setOnClickListener(v->on.run());LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);l.addView(c,p);}
+    private void quick(LinearLayout l,String icon,String title,String value,Runnable on){LinearLayout c=vertical();c.setBackground(ripple(PANEL,20,BORDER));c.setPadding(dp(14),dp(13),dp(12),dp(13));StudioIcon i=new StudioIcon(this,icon,ACCENT);c.addView(i,new LinearLayout.LayoutParams(dp(24),dp(24)));gap(c,12);c.addView(text(title,12,MUTED,false));gap(c,5);TextView v=text(value,15,INK,true);v.setMaxLines(1);v.setEllipsize(TextUtils.TruncateAt.END);c.addView(v);c.setOnClickListener(w->on.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);l.addView(c,lp);}
+    private void row(LinearLayout l,String a,String b,Runnable r){LinearLayout line=horizontal();line.setMinimumHeight(dp(54));line.setBackground(ripple(Color.TRANSPARENT,12,0));TextView label=text(a,15,INK,true);line.addView(label,new LinearLayout.LayoutParams(0,-2,1));TextView detail=text(b,13,MUTED,false);detail.setGravity(Gravity.END);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);line.addView(detail,new LinearLayout.LayoutParams(-2,-2));StudioIcon arrow=new StudioIcon(this,"arrow",MUTED);LinearLayout.LayoutParams arrowParams=new LinearLayout.LayoutParams(dp(16),dp(16));arrowParams.leftMargin=dp(6);line.addView(arrow,arrowParams);line.setOnClickListener(v->r.run());add(l,line,-2);}
     private String audioName(int n){return new String[]{"Silent","Microphone","Internal audio","Internal + mic"}[Math.max(0,Math.min(3,n))];}
     interface Selected{void select(int i);}
     private void choice(String title,String[] options,int selected,Selected on){if(CaptureService.active){toast("Stop recording before changing settings.");return;}new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(options,selected,(d,n)->{on.select(n);config.save(this);d.dismiss();render();}).setNegativeButton("Cancel",null).show();}
@@ -99,7 +122,7 @@ public class MainActivity extends Activity {
     private void seconds(){chooseInts("Countdown",new String[]{"Off","3 seconds","5 seconds","10 seconds"},new int[]{0,3,5,10},config.countdown,n->config.countdown=n);}
     private void preset(){choice("Quality preset",new String[]{"Compact • 480p / 30 fps / 4 Mbps","Balanced • 720p / 30 fps / 8 Mbps","High quality • 1080p / 30 fps / 12 Mbps","Gameplay • 1080p / 60 fps / 20 Mbps","Native display • 30 fps / 24 Mbps"},-1,n->{int[] r={480,720,1080,1080,0},f={30,30,30,60,30},b={4,8,12,20,24};config.resolution=r[n];config.fps=f[n];config.mbps=b[n];});}
     private void settings(){
-        heading("Settings","Fine-tune your capture.");
+        heading("Settings","");
         LinearLayout v=card();v.addView(text("Video",18,INK,true));gap(v,8);
         row(v,"Quality preset","Select",this::preset);
         row(v,"Resolution",config.resolution==0?"Native display":config.resolution+"p",()->chooseInts("Resolution",new String[]{"360p","480p","720p","1080p","1440p","2160p","Native display"},new int[]{360,480,720,1080,1440,2160,0},config.resolution,n->config.resolution=n));
@@ -107,7 +130,7 @@ public class MainActivity extends Activity {
         row(v,"Bitrate",config.mbps+" Mbps",()->chooseInts("Bitrate",new String[]{"2 Mbps","4 Mbps","8 Mbps","12 Mbps","16 Mbps","20 Mbps","24 Mbps","32 Mbps","48 Mbps","64 Mbps"},new int[]{2,4,8,12,16,20,24,32,48,64},config.mbps,n->config.mbps=n));
         row(v,"Video encoder",config.hevc?"H.265 / HEVC":"H.264 / AVC",()->choice("Video encoder",new String[]{"H.264 • best compatibility","H.265 • efficient compression"},config.hevc?1:0,n->config.hevc=n==1));
         row(v,"Orientation",new String[]{"Current display","Portrait","Landscape"}[config.orientation],()->choice("Orientation",new String[]{"Current display","Portrait","Landscape"},config.orientation,n->config.orientation=n));
-        gap(v,6);v.addView(text(String.format(Locale.US,"Approx. %.0f MB/min at this bitrate. Resolution is capped at native display size; codec support varies by device.",config.mbps*7.5),12,MUTED,false));add(body,v,-2);gap(body,14);
+        gap(v,10);TextView note=text("Adaptive engine automatically picks compatible resolution, FPS and encoder if the requested profile is unavailable.",12,GREEN,false);note.setBackground(rounded(0xFF20352D,13,0));note.setPadding(dp(12),dp(12),dp(12),dp(12));v.addView(note);gap(v,8);v.addView(text(String.format(Locale.US,"Estimated %.0f MB/min at the selected bitrate.",config.mbps*7.5),12,MUTED,false));add(body,v,-2);gap(body,14);
         LinearLayout a=card();a.addView(text("Audio & controls",18,INK,true));
         row(a,"Audio source",audioName(config.audio),()->choice("Audio source",new String[]{"Silent","Microphone","Internal audio","Internal + microphone"},config.audio,n->config.audio=n));
         row(a,"Countdown",config.countdown==0?"Off":config.countdown+" seconds",this::seconds);
@@ -118,11 +141,13 @@ public class MainActivity extends Activity {
         LinearLayout p=card();p.addView(text("Privacy & storage",18,INK,true));gap(p,12);p.addView(text("No ads, account, network access or watermark. MP4 files are saved in Movies/Single S Capture. Protected apps can block capture or audio.",14,MUTED,false));add(body,p,-2);
     }
     interface BoolSet{void set(boolean value);}
-    private void toggle(LinearLayout l,String title,boolean value,BoolSet s){Switch w=new Switch(this);w.setText(title);w.setTextColor(INK);w.setTextSize(15);w.setChecked(value);w.setPadding(0,dp(12),0,dp(12));w.setOnCheckedChangeListener((b,x)->{if(CaptureService.active){b.setOnCheckedChangeListener(null);b.setChecked(value);toast("Stop recording first.");return;}s.set(x);config.save(this);});add(l,w,-2);}
+    private void toggle(LinearLayout l,String title,boolean value,BoolSet s){Switch w=new Switch(this);w.setText(title);w.setTextColor(INK);w.setTextSize(15);w.setChecked(value);w.setThumbTintList(ColorStateList.valueOf(INK));w.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{ACCENT,0xFF515361}));w.setPadding(0,dp(12),0,dp(12));w.setOnCheckedChangeListener((b,x)->{if(CaptureService.active){b.setOnCheckedChangeListener(null);b.setChecked(value);toast("Stop recording first.");return;}s.set(x);config.save(this);});add(l,w,-2);}
     private void refreshState(){
         if(timer!=null)timer.setText(CaptureService.format(CaptureService.elapsed));
-        if(state!=null)state.setText(CaptureService.paused?"Paused":CaptureService.status);
-        if(record!=null)record.setText(CaptureService.active?"■   Stop & save":"●   Start recording");
+        if(state!=null){state.setText(CaptureService.paused?"Paused":CaptureService.status);state.setTextColor(CaptureService.status.startsWith("Capture failed")?ACCENT:MUTED);}
+        if(actualProfile!=null){actualProfile.setText(CaptureService.activeProfile.isEmpty()?"Automatic device optimization":CaptureService.activeProfile);}
+        if(orbit!=null)orbit.state(CaptureService.active,CaptureService.paused);
+        if(record!=null)record.setText(CaptureService.active?"Stop & save":"Start recording");
         if(pause!=null){pause.setVisibility(CaptureService.active&&CaptureService.ready?View.VISIBLE:View.GONE);pause.setText(CaptureService.paused?"Resume recording":"Pause recording");}
     }
     private void send(String action){startService(new Intent(this,CaptureService.class).setAction(action));}
@@ -161,20 +186,32 @@ public class MainActivity extends Activity {
         return list;
     }
     private void library(){
-        heading("Your library","Browse, edit and share your recordings.");
+        heading("Your recordings","");
         ArrayList<Clip> clips=clips();
-        if(clips.isEmpty()){LinearLayout empty=card();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(18),dp(42),dp(18),dp(42));empty.addView(text("▣",42,MUTED,true));gap(empty,20);empty.addView(text("No recordings yet",20,INK,true));gap(empty,10);empty.addView(text("Your saved captures will appear here.",14,MUTED,false));gap(empty,24);add(empty,button("Start recording",ACCENT,()->{page=0;render();begin();}),52);add(body,empty,-2);return;}
+        if(clips.isEmpty()){LinearLayout empty=card();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(18),dp(42),dp(18),dp(42));StudioIcon emptyIcon=new StudioIcon(this,"library",MUTED);empty.addView(emptyIcon,new LinearLayout.LayoutParams(dp(53),dp(53)));gap(empty,20);empty.addView(text("No recordings yet",20,INK,true));gap(empty,10);empty.addView(text("Your saved captures will appear here.",14,MUTED,false));gap(empty,24);add(empty,button("Start recording",ACCENT,()->{page=0;render();begin();}),52);add(body,empty,-2);return;}
         LinearLayout list=vertical();TextView count=text(clips.size()+" recordings",14,MUTED,true);list.addView(count);gap(list,12);
-        EditText search=new EditText(this);search.setSingleLine();search.setHint("Search recordings");search.setTextSize(14);add(body,search,52);gap(body,12);add(body,list,-2);
+        EditText search=new EditText(this);search.setSingleLine();search.setHint("Search recordings");search.setTextSize(14);search.setTextColor(INK);search.setHintTextColor(MUTED);search.setPadding(dp(15),0,dp(15),0);search.setBackground(rounded(PANEL,18,BORDER));add(body,search,52);gap(body,12);add(body,list,-2);
         LinearLayout items=vertical();add(list,items,-2);
-        java.util.function.Consumer<String> fill=q->{items.removeAllViews();for(Clip c:clips){if(!c.name.toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT)))continue;LinearLayout item=card();item.setPadding(dp(12),dp(12),dp(12),dp(12));LinearLayout line=horizontal();ImageView im=new ImageView(this);im.setBackground(rounded(0xFF292931,12,0));im.setScaleType(ImageView.ScaleType.CENTER_CROP);im.setImageResource(R.drawable.ic_capture);line.addView(im,new LinearLayout.LayoutParams(dp(72),dp(72)));
+        java.util.function.Consumer<String> fill=q->{items.removeAllViews();for(Clip c:clips){if(!c.name.toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT)))continue;LinearLayout item=card();item.setPadding(dp(12),dp(12),dp(12),dp(12));LinearLayout line=horizontal();ImageView im=new ImageView(this);im.setBackground(rounded(0xFF292931,12,0));im.setScaleType(ImageView.ScaleType.CENTER_CROP);im.setImageResource(R.drawable.ic_brand);im.setClipToOutline(true);loadThumb(c,im);line.addView(im,new LinearLayout.LayoutParams(dp(72),dp(72)));
             LinearLayout info=vertical();info.setPadding(dp(12),0,dp(6),0);TextView name=text(c.name,14,INK,true);name.setMaxLines(2);info.addView(name);gap(info,6);info.addView(text(CaptureService.format(c.ms)+"  •  "+String.format(Locale.US,"%.1f MB",c.bytes/1_000_000.0),12,MUTED,false));line.addView(info,new LinearLayout.LayoutParams(0,-2,1));
-            TextView more=text("⋮",26,INK,true);more.setGravity(Gravity.CENTER);line.addView(more,new LinearLayout.LayoutParams(dp(44),dp(52)));more.setOnClickListener(w->clipMenu(c));info.setOnClickListener(w->preview(c));im.setOnClickListener(w->preview(c));add(item,line,-2);add(items,item,-2);gap(items,10);}};
+            LinearLayout more=vertical();more.setGravity(Gravity.CENTER);StudioIcon moreIcon=new StudioIcon(this,"more",MUTED);more.addView(moreIcon,new LinearLayout.LayoutParams(dp(22),dp(22)));line.addView(more,new LinearLayout.LayoutParams(dp(44),dp(52)));more.setContentDescription("Recording options");more.setOnClickListener(w->clipMenu(c));info.setOnClickListener(w->preview(c));im.setOnClickListener(w->preview(c));add(item,line,-2);add(items,item,-2);gap(items,10);}};
         fill.accept("");search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){fill.accept(s.toString());}public void afterTextChanged(android.text.Editable e){}});
+    }
+    private void loadThumb(Clip c,ImageView im){
+        String key=c.uri.toString()+":"+c.bytes;Bitmap cached=thumbs.get(key);if(cached!=null){im.setImageBitmap(cached);return;}
+        if(imageWorker.isShutdown())return;
+        imageWorker.execute(()->{try{Bitmap bitmap=getContentResolver().loadThumbnail(c.uri,new Size(240,240),null);thumbs.put(key,bitmap);handler.post(()->{if(!isDestroyed()&&im.isAttachedToWindow())im.setImageBitmap(bitmap);});}catch(Exception ignored){}});
     }
     private void preview(Clip c){VideoView vv=new VideoView(this);vv.setVideoURI(c.uri);MediaController ctrl=new MediaController(this);ctrl.setAnchorView(vv);vv.setMediaController(ctrl);AlertDialog d=new AlertDialog.Builder(this).setTitle(c.name).setView(vv).setPositiveButton("Close",null).setNeutralButton("Share",(x,y)->share(c)).create();d.setOnDismissListener(x->vv.stopPlayback());d.show();vv.start();}
     private void share(Clip c){Intent i=new Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM,c.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Share recording"));}
-    private void clipMenu(Clip c){String[] options={"Play","Share","Rename","Trim a copy","Export frame","Delete"};new AlertDialog.Builder(this).setTitle(c.name).setItems(options,(d,n)->{switch(n){case 0:preview(c);break;case 1:share(c);break;case 2:rename(c);break;case 3:trim(c);break;case 4:frame(c);break;case 5:delete(c);break;}}).show();}
+    private void clipMenu(Clip c){String[] options={"Play","Share","Rename","Trim a copy","Export frame","Extract audio (M4A)","Video details","Delete"};new AlertDialog.Builder(this).setTitle(c.name).setItems(options,(d,n)->{switch(n){case 0:preview(c);break;case 1:share(c);break;case 2:rename(c);break;case 3:trim(c);break;case 4:frame(c);break;case 5:runEdit("Extracting audio…",()->MediaTools.exportAudio(this,c.uri));break;case 6:details(c);break;case 7:delete(c);break;}}).show();}
+    private void details(Clip c){
+        android.media.MediaMetadataRetriever retriever=new android.media.MediaMetadataRetriever();
+        String details=CaptureService.format(c.ms)+"  •  "+String.format(Locale.US,"%.1f MB",c.bytes/1_000_000.0);
+        try{retriever.setDataSource(this,c.uri);String w=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH),h=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT),audio=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO);details+="\nResolution: "+w+" × "+h+"\nAudio: "+("yes".equals(audio)?"Present":"None");}
+        catch(Exception ignored){}finally{try{retriever.release();}catch(Exception ignored){}}
+        new AlertDialog.Builder(this).setTitle(c.name).setMessage(details).setPositiveButton("Done",null).show();
+    }
     private void rename(Clip c){EditText e=new EditText(this);e.setSingleLine();e.setText(c.name.replaceFirst("(?i)\\.mp4$",""));new AlertDialog.Builder(this).setTitle("Rename recording").setView(e).setPositiveButton("Save",(d,n)->{String name=e.getText().toString().trim().replaceAll("[/\\\\]","_");if(name.isEmpty())return;try{ContentValues cv=new ContentValues();cv.put(MediaStore.Video.Media.DISPLAY_NAME,name+".mp4");getContentResolver().update(c.uri,cv,null,null);render();}catch(Exception ex){toast(ex.getMessage());}}).setNegativeButton("Cancel",null).show();}
     private void delete(Clip c){new AlertDialog.Builder(this).setTitle("Delete recording?").setMessage(c.name+" will be permanently deleted.").setPositiveButton("Delete",(d,n)->{try{getContentResolver().delete(c.uri,null,null);render();}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
     private void trim(Clip c){LinearLayout box=vertical();box.setPadding(dp(20),dp(12),dp(20),dp(8));EditText start=new EditText(this),end=new EditText(this);start.setInputType(8194);end.setInputType(8194);start.setHint("Start (seconds)");end.setHint("End (seconds)");start.setText("0");end.setText(String.format(Locale.US,"%.2f",c.ms/1000.0));box.addView(start);box.addView(end);box.addView(text("Creates a new MP4 starting at the nearest earlier keyframe. Original stays unchanged.",12,MUTED,false));

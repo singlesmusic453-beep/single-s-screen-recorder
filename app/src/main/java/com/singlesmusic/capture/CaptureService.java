@@ -27,6 +27,7 @@ public class CaptureService extends Service {
     static volatile boolean active,ready,paused;
     static volatile long elapsed;
     static volatile String status="Ready to record";
+    static volatile String activeProfile="";
     private final Handler main=new Handler(Looper.getMainLooper());
     private MediaProjection projection;
     private CaptureEngine engine;
@@ -64,7 +65,7 @@ public class CaptureService extends Service {
         if(STOP.equals(action)){requestStop();return START_NOT_STICKY;}
         if(PAUSE.equals(action)){if(engine!=null&&ready&&!finishing){engine.toggle();paused=engine.paused();broadcast();}return START_NOT_STICKY;}
         if(!START.equals(action)||active)return START_NOT_STICKY;
-        config=Config.read(this);active=true;ready=false;paused=false;elapsed=0;finishing=false;status="Preparing capture…";
+        config=Config.read(this);active=true;ready=false;paused=false;elapsed=0;finishing=false;status="Optimizing video encoder…";activeProfile="";
         try{
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             if(Build.VERSION.SDK_INT>=30&&config.microphone())type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
@@ -89,7 +90,7 @@ public class CaptureService extends Service {
             wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SingleSCapture:recording");
             wake.acquire(12L*60*60*1000);
             engine=new CaptureEngine(this,projection,config,size[0],size[1],metrics.densityDpi,fd,new CaptureEngine.Listener(){
-                public void ready(){main.post(()->{if(finishing)return;ready=true;status="Recording";if(config.floating&&Settings.canDrawOverlays(CaptureService.this))showBubble();broadcast();});}
+                public void ready(){main.post(()->{if(finishing)return;ready=true;activeProfile=engine.profile();status="Recording";if(config.floating&&Settings.canDrawOverlays(CaptureService.this))showBubble();broadcast();});}
                 public void finished(boolean saved,String error){main.post(()->finish(saved,error));}
             });
             new Thread(engine,"capture-encoder").start();
@@ -112,7 +113,7 @@ public class CaptureService extends Service {
         }
         if(projection!=null){try{projection.stop();}catch(Exception ignored){}projection=null;}
         if(wake!=null&&wake.isHeld())wake.release();
-        active=false;ready=false;paused=false;status=saved?"Recording saved":("Capture failed: "+(error==null?"Unknown error":error));
+        active=false;ready=false;paused=false;status=saved?(error==null?"Recording saved":"Recording saved • "+error):("Capture failed: "+(error==null?"Unknown error":error));
         broadcast();stopForeground(STOP_FOREGROUND_REMOVE);
         if(saved){
             Intent open=new Intent(this,MainActivity.class).putExtra("library",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -126,7 +127,7 @@ public class CaptureService extends Service {
     private Notification notification(){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi=PendingIntent.getActivity(this,11,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b=new Notification.Builder(this,"capture").setSmallIcon(R.drawable.ic_capture).setContentTitle(finishing?"Saving capture…":paused?"Capture paused":"Single S Capture").setContentText(format(elapsed)+"  •  "+status).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).setVisibility(Notification.VISIBILITY_PUBLIC);
+        Notification.Builder b=new Notification.Builder(this,"capture").setSmallIcon(R.drawable.ic_capture).setContentTitle(finishing?"Saving capture…":paused?"Capture paused":"Single S Capture").setContentText(format(elapsed)+"  •  "+(ready&&!finishing?activeProfile:status)).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).setVisibility(Notification.VISIBILITY_PUBLIC);
         if(ready&&!finishing)b.addAction(new Notification.Action.Builder(null,paused?"Resume":"Pause",action(PAUSE,1)).build());
         b.addAction(new Notification.Action.Builder(null,"Stop & save",action(STOP,2)).build());
         return b.build();

@@ -25,6 +25,24 @@ final class MediaTools {
         try{r.setDataSource(c,input);b=r.getFrameAtTime(us,MediaMetadataRetriever.OPTION_CLOSEST);if(b==null)throw new IllegalStateException("No frame available");out=create(c,true,"Frame_");try(OutputStream o=c.getContentResolver().openOutputStream(out)){ok=o!=null&&b.compress(Bitmap.CompressFormat.PNG,100,o);}if(!ok)throw new IllegalStateException("Could not write PNG");}
         finally{r.release();if(b!=null)b.recycle();if(out!=null)publish(c,out,ok);}
     }
+    static void exportAudio(Context c,Uri input)throws Exception{
+        MediaExtractor extractor=new MediaExtractor();MediaMuxer mux=null;ParcelFileDescriptor fd=null;Uri out=null;boolean success=false,started=false;
+        try{
+            extractor.setDataSource(c,input,null);int track=-1;MediaFormat audio=null;
+            for(int i=0;i<extractor.getTrackCount();i++){MediaFormat f=extractor.getTrackFormat(i);String mime=f.getString(MediaFormat.KEY_MIME);
+                if(MediaFormat.MIMETYPE_AUDIO_AAC.equals(mime)){track=i;audio=f;break;}}
+            if(audio==null)throw new IllegalArgumentException("This recording has no AAC audio track.");
+            ContentValues values=new ContentValues();values.put(MediaStore.Audio.Media.DISPLAY_NAME,"Capture_Audio_"+System.currentTimeMillis()+".m4a");
+            values.put(MediaStore.Audio.Media.MIME_TYPE,"audio/mp4");values.put(MediaStore.Audio.Media.RELATIVE_PATH,"Music/Single S Capture");values.put(MediaStore.Audio.Media.IS_PENDING,1);
+            out=c.getContentResolver().insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,values);
+            if(out==null)throw new IllegalStateException("Unable to create audio export");
+            fd=c.getContentResolver().openFileDescriptor(out,"rw");if(fd==null)throw new IllegalStateException("Unable to open audio export");
+            mux=new MediaMuxer(fd.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);int outTrack=mux.addTrack(audio);mux.start();started=true;
+            extractor.selectTrack(track);ByteBuffer data=ByteBuffer.allocateDirect(256*1024);MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();long base=extractor.getSampleTime();int count=0;
+            while(extractor.getSampleTime()>=0){data.clear();int n=extractor.readSampleData(data,0);if(n<0)break;info.set(0,n,extractor.getSampleTime()-base,0);mux.writeSampleData(outTrack,data,info);count++;if(!extractor.advance())break;}
+            if(count==0)throw new IllegalStateException("No audio samples found");mux.stop();started=false;success=true;
+        }finally{extractor.release();if(mux!=null){if(started)try{mux.stop();}catch(Exception ignored){}mux.release();}if(fd!=null)fd.close();if(out!=null)publish(c,out,success);}
+    }
     static void trim(Context c,Uri input,long start,long end)throws Exception{
         MediaExtractor ex=new MediaExtractor();MediaMuxer mux=null;ParcelFileDescriptor fd=null;Uri out=null;boolean ok=false,started=false;
         try{

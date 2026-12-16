@@ -1,16 +1,17 @@
 # Single S Capture — Android
 
-A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. This is a first implementation, not a production-tested release.
+A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. V2.0 adds adaptive codec negotiation and an updated native design; real-device verification is still required.
 
-## Implemented in 1.0
+## Implemented in 2.0
 
 - System-authorized MediaProjection screen capture; foreground notification with pause/resume and stop/save.
-- MP4 output, H.264 or H.265 where the selected hardware encoder is supported.
+- MP4 output; adaptive hardware-first AVC/HEVC negotiation with size alignment, frame rate/bitrate fallback, and conservative default-encoder recovery.
 - Native/aspect-preserving size or presets up to 2160p (not upscaled beyond native display); 24–120 FPS requests and custom bitrate. The actual maximum depends on display and codec support.
 - Silent, microphone, eligible internal playback and mixed microphone/internal audio (48 kHz mono AAC).
 - Countdown after screen consent, optional session timeout, stop when screen turns off, optional draggable floating recording controls, Quick Settings tile.
-- Library with search, preview, share, rename and confirmed deletion.
-- Lossless keyframe-aligned trim copies and PNG export from recorded video.
+- Premium obsidian/coral native interface and original Single S monogram adaptive launcher icon.
+- Library with thumbnail previews, search, playback, share, rename, details and confirmed deletion.
+- Lossless keyframe-aligned trim copies, PNG frame export and AAC audio extraction to M4A.
 - Persistent settings and on-device shared Movies/Pictures storage.
 
 ## Build
@@ -21,7 +22,7 @@ GitHub Actions workflow **Build Android APK** builds and runs lint on pushes to 
 
 1. Grant notifications and screen capture, try silent 720p/30 first, verify saved MP4 plays.
 2. Test microphone and permitted media/game internal playback individually, then combined. Check A/V sync, pause/resume and finalization.
-3. Try 1080p/60 and HEVC; unsupported settings must report an error rather than silently returning an empty file.
+3. Try 1080p/60 and HEVC; verify that unsupported settings select a lower compatible profile, report the chosen dimensions/FPS/codec, or return an explicit encoder error.
 4. Stop from app, notification, floating control and Quick Settings tile. Check screen-off / Android projection revocation.
 5. Preview, rename, share, trim, export PNG and delete. Rotate screen and test single-app sharing on Android 14+.
 6. Verify long sessions, storage-full behavior, thermal/codec constraints and interrupted recording recovery on real devices.

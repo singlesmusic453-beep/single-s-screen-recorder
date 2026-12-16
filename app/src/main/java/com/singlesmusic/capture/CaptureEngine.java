@@ -21,7 +21,9 @@ final class CaptureEngine implements Runnable {
     private final Context context;
     private final MediaProjection projection;
     private final Config config;
-    private final int width,height,density;
+    private int width,height;
+    private final int density;
+    private volatile String activeProfile="";
     private final ParcelFileDescriptor destination;
     private final Listener listener;
     private volatile boolean stop,paused,needKeyframe;
@@ -49,21 +51,14 @@ final class CaptureEngine implements Runnable {
         }else{pausedAt=SystemClock.elapsedRealtime();paused=true;pcm.clear();}
     }
     boolean paused(){return paused;}
+    String profile(){return activeProfile;}
     long elapsed(){long s=started;if(s==0)return 0;return Math.max(0,(paused?pausedAt:SystemClock.elapsedRealtime())-s-pausedTotal);}
     void stop(){stop=true;}
     private void stopAudio(){try{if(mic!=null)mic.stop();}catch(Exception ignored){}try{if(internal!=null)internal.stop();}catch(Exception ignored){}}
     private void setup() throws Exception {
         muxer=new MediaMuxer(destination.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-        String mime=config.hevc?MediaFormat.MIMETYPE_VIDEO_HEVC:MediaFormat.MIMETYPE_VIDEO_AVC;
-        MediaFormat vf=MediaFormat.createVideoFormat(mime,width,height);
-        vf.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        vf.setInteger(MediaFormat.KEY_BIT_RATE,config.mbps*1_000_000);
-        vf.setInteger(MediaFormat.KEY_FRAME_RATE,config.fps);vf.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
-        String encoder=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(vf);
-        if(encoder==null)throw new IllegalArgumentException("Selected video settings are unsupported. Try lower resolution, frame rate, bitrate or H.264.");
-        video=MediaCodec.createByCodecName(encoder);
-        video.configure(vf,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
-        surface=video.createInputSurface();video.start();
+        EncoderSelector.Result selected=EncoderSelector.select(config,width,height,()->stop);
+        video=selected.codec;surface=selected.surface;width=selected.width;height=selected.height;activeProfile=selected.label();
         if(config.audio!=Config.NONE){
             if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException("Audio recording permission was not granted. Choose Silent audio or grant permission.");
@@ -198,9 +193,9 @@ final class CaptureEngine implements Runnable {
                 if(!stop&&config.limit>0&&elapsed()>=config.limit*60_000L)stop=true;
                 SystemClock.sleep(4);
             }
-            if(audioError!=null)throw new IllegalStateException(audioError);
             if(!muxStarted||videoSamples==0)throw new IllegalStateException("No video frames captured.");
             muxer.stop();muxStarted=false;saved=true;
+            if(audioError!=null)error="Audio interrupted: "+audioError;
         }catch(Exception e){error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
         finally{
             stop();stopAudio();
