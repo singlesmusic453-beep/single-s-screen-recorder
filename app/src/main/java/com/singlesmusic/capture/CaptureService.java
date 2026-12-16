@@ -1,8 +1,10 @@
 package com.singlesmusic.capture;
 
+import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -44,7 +46,8 @@ public class CaptureService extends Service {
         if(engine!=null){elapsed=engine.elapsed();paused=engine.paused();}
         if(timer!=null)timer.setText(format(elapsed));
         if(pauseButton!=null)pauseButton.setText(paused?"▶":"Ⅱ");
-        getSystemService(NotificationManager.class).notify(12,notification());
+        if(Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
+            getSystemService(NotificationManager.class).notify(12,notification());
         broadcast();
         main.postDelayed(this,1000);
     }};
@@ -85,7 +88,7 @@ public class CaptureService extends Service {
             if(fd==null)throw new IllegalStateException("Unable to open recording.");
             wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SingleSCapture:recording");
             wake.acquire();
-            engine=new CaptureEngine(projection,config,size[0],size[1],metrics.densityDpi,fd,new CaptureEngine.Listener(){
+            engine=new CaptureEngine(this,projection,config,size[0],size[1],metrics.densityDpi,fd,new CaptureEngine.Listener(){
                 public void ready(){main.post(()->{if(finishing)return;ready=true;status="Recording";if(config.floating&&Settings.canDrawOverlays(CaptureService.this))showBubble();broadcast();});}
                 public void finished(boolean saved,String error){main.post(()->finish(saved,error));}
             });
@@ -114,7 +117,8 @@ public class CaptureService extends Service {
         if(saved){
             Intent open=new Intent(this,MainActivity.class).putExtra("library",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
             Notification n=new Notification.Builder(this,"capture").setSmallIcon(R.drawable.ic_capture).setContentTitle("Recording saved").setContentText("Tap to open your captures").setAutoCancel(true).setContentIntent(PendingIntent.getActivity(this,13,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE)).build();
-            getSystemService(NotificationManager.class).notify(13,n);
+            if(Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
+                getSystemService(NotificationManager.class).notify(13,n);
         }else Toast.makeText(this,status,Toast.LENGTH_LONG).show();
         stopSelf();
     }

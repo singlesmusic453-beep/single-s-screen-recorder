@@ -1,5 +1,8 @@
 package com.singlesmusic.capture;
 
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.*;
@@ -15,6 +18,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 /** One MediaProjection per session. MediaCodec video + optional AAC, written directly to MP4. */
 final class CaptureEngine implements Runnable {
     interface Listener { void ready(); void finished(boolean saved,String error); }
+    private final Context context;
     private final MediaProjection projection;
     private final Config config;
     private final int width,height,density;
@@ -35,8 +39,8 @@ final class CaptureEngine implements Runnable {
     private int videoTrack=-1,audioTrack=-1,videoSamples;
     private boolean muxStarted,videoEos,audioEos,videoEndSent,audioEndSent;
     private static final int SR=48000,CHUNK=1024;
-    CaptureEngine(MediaProjection p,Config c,int w,int h,int d,ParcelFileDescriptor f,Listener l){
-        projection=p;config=c;width=w;height=h;density=d;destination=f;listener=l;
+    CaptureEngine(Context context,MediaProjection p,Config c,int w,int h,int d,ParcelFileDescriptor f,Listener l){
+        this.context=context.getApplicationContext();projection=p;config=c;width=w;height=h;density=d;destination=f;listener=l;
     }
     synchronized void toggle(){
         if(stop||started==0)return;
@@ -61,6 +65,8 @@ final class CaptureEngine implements Runnable {
         video.configure(vf,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
         surface=video.createInputSurface();video.start();
         if(config.audio!=Config.NONE){
+            if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Audio recording permission was not granted. Choose Silent audio or grant permission.");
             MediaFormat af=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,SR,1);
             af.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
             af.setInteger(MediaFormat.KEY_BIT_RATE,128000);af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,4096);
@@ -80,7 +86,11 @@ final class CaptureEngine implements Runnable {
         if(stop)return;
         display=projection.createVirtualDisplay("Single S Capture",width,height,density,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,surface,null,null);
         if(display==null)throw new IllegalStateException("Screen capture display was not created.");
-        if(mic!=null)mic.startRecording();if(internal!=null)internal.startRecording();
+        if(mic!=null||internal!=null){
+            if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Audio recording permission was revoked.");
+            if(mic!=null)mic.startRecording();if(internal!=null)internal.startRecording();
+        }
         started=SystemClock.elapsedRealtime();
         if(aac!=null){audioThread=new Thread(this::collectAudio,"capture-pcm");audioThread.start();}
         listener.ready();
