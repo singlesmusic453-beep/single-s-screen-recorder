@@ -69,3 +69,30 @@ grep -q 'Audio studio' /tmp/capture-ui.xml
 tap_text 'Save PCM WAV mix'
 grep -q 'checked="true"' /tmp/capture-ui.xml
 echo 'Recording tools and WAV toggle passed'
+adb shell screenrecord --size 480x800 --time-limit 5 /sdcard/test-video.mp4 &
+rec=$!
+sleep 2
+adb shell input swipe 500 1500 500 400 800
+wait "$rec"
+adb shell cp /sdcard/test-video.mp4 /data/local/tmp/test-video.mp4
+adb shell chmod 644 /data/local/tmp/test-video.mp4
+adb shell run-as "$pkg" mkdir -p files
+adb shell run-as "$pkg" cp /data/local/tmp/test-video.mp4 files/test-video.mp4
+adb shell am instrument "$pkg/.EditorSmoke"
+sleep 4
+adb shell uiautomator dump /sdcard/capture-ui.xml >/dev/null
+adb shell cat /sdcard/capture-ui.xml >/tmp/capture-ui.xml
+grep -q 'Visual editor' /tmp/capture-ui.xml
+grep -q 'Clip 1 of 1' /tmp/capture-ui.xml
+tap_text 'Source timeline. Drag the highlighted ends to trim. Drag the ruler to seek.'
+tap_text Split
+grep -q 'Clip 2 of 2' /tmp/capture-ui.xml
+tap_text Delete
+grep -q 'Clip 1 of 1' /tmp/capture-ui.xml
+tap_text Undo
+grep -q 'Clip 2 of 2' /tmp/capture-ui.xml
+echo 'Editor launch, seek, split, delete and undo passed'
+tap_text Export
+sleep 10
+adb shell content query --uri content://media/external/video/media --projection _display_name | grep 'Edit_'
+echo 'Edited MP4 published'
