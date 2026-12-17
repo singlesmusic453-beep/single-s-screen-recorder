@@ -20,7 +20,7 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class EditorActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -44,7 +44,7 @@ public final class EditorActivity extends Activity {
     private GradientDrawable pill(int color){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(14));return g;}
     private TextView label(String title,int size,int color){
         TextView v=new TextView(this);v.setText(title);v.setTextColor(color);v.setTextSize(size);
-        v.setIncludeFontPadding(false);v.setGravity(Gravity.CENTER);v.setTypeface(Typeface.create("sans-serif-medium",0));return v;
+        v.setIncludeFontPadding(false);v.setGravity(Gravity.CENTER);v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return v;
     }
     private TextView control(LinearLayout parent,String name,int width,Runnable action){
         TextView t=label(name,14,INK);t.setBackground(pill(PANEL));t.setOnClickListener(v->{if(!busy&&plan!=null)action.run();});

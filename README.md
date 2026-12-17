@@ -62,3 +62,6 @@ GitHub Actions workflow **Build Android APK** builds and runs lint on pushes to 
 - Output dimensions are fixed per recording and orientation changes may letterbox; floating controls may appear in full-screen recordings. Frame rate is a request, not guaranteed.
 - Countdown remains in app before it moves to background. This version uses notification/tile controls; no secret recording.
 - Live screenshots, streaming, GIF export, cropping, advanced multi-clip timeline and touch indicators are not implemented. Device recording and A/V synchronization tests are still required.
+
+## 7.0 visual editor
+Tap Edit beside a recording, or open Studio and import a local video. The source ruler shows elapsed source time, while the transport shows the edited duration. Drag the colored handles to trim. Tap inside a segment to select it, split twice to isolate a section and delete it. Zoom with +/− for finer control. Effects and mute apply to the whole edit. PNG saves the original frame. Export creates a separate MP4 in Movies/Single S Capture. Keep the editor open while exporting and allow space for a temporary copy. Single-source projects are held in memory.
