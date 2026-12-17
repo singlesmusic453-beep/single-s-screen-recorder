@@ -37,11 +37,15 @@ jobs:
         run: |
           javac -d /tmp/capture-stats-test app/src/main/java/com/singlesmusic/capture/SampleStats.java tests/SampleStatsTest.java
           java -cp /tmp/capture-stats-test com.singlesmusic.capture.SampleStatsTest
+      - name: Verify WAV and audio processing
+        run: |
+          javac -d /tmp/sound app/src/main/java/com/singlesmusic/capture/SoundTools.java tests/SoundToolsTest.java
+          java -cp /tmp/sound com.singlesmusic.capture.SoundToolsTest
       - name: Compile debug APK
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Single-S-Capture-v5.1
+          name: Single-S-Capture-v6.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Run Android lint
@@ -57,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Single-S-Capture-v5.1
+          name: Single-S-Capture-v6.0
           path: smoke-apk
       - name: Check emulator hardware support
         id: kvm

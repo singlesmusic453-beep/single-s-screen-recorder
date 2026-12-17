@@ -36,3 +36,25 @@ adb shell run-as "$pkg" cp /data/local/tmp/capture-studio.xml shared_prefs/studi
 launch
 grep -q 'Ivory' /tmp/capture-ui.xml
 echo 'Saved theme launch passed'
+tap_text() {
+  point=$(python3 - "$1" <<'PY'
+import xml.etree.ElementTree as ET,sys,re
+for n in ET.parse("/tmp/capture-ui.xml").iter("node"):
+ if sys.argv[1] in [n.get("text"),n.get("content-desc")]:
+  x,y,r,b=map(int,re.findall(r"\d+",n.get("bounds")))
+  print((x+r)//2,(y+b)//2)
+  break
+else: raise SystemExit("UI control missing: "+sys.argv[1])
+PY
+)
+  adb shell input tap $point
+  sleep 1
+  adb shell uiautomator dump /sdcard/capture-ui.xml >/dev/null
+  adb shell cat /sdcard/capture-ui.xml >/tmp/capture-ui.xml
+}
+tap_text Studio
+tap_text 'Recording tools'
+grep -q 'Audio studio' /tmp/capture-ui.xml
+tap_text 'Save PCM WAV mix'
+grep -q 'checked="true"' /tmp/capture-ui.xml
+echo 'Recording tools and WAV toggle passed'

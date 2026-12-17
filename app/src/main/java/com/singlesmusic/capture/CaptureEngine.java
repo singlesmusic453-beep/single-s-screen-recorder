@@ -20,6 +20,22 @@ import java.util.concurrent.TimeUnit;
 final class CaptureEngine implements Runnable {
     interface Listener { void ready(); void finished(boolean saved,String error); }
     private final Context context;
+    private final Pro pro;
+    private WaveFile mixFile,micFile,internalFile;
+    private android.media.audiofx.NoiseSuppressor suppressor;
+    private Backups backups;
+    private int bitrate;
+    private boolean throttled;
+    volatile int left,right;
+    volatile boolean hot;
+    void thermal(boolean high){
+        if(!pro.on("thermal")||video==null||stop||high==throttled)return;
+        try{Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,high?Math.max(1000000,bitrate*2/3):bitrate);video.setParameters(b);throttled=high;hot=high;}catch(Exception ignored){}
+    }
+    void zoom(){if(relay!=null)relay.zoom();}
+    private void backup(boolean v,ByteBuffer b,MediaCodec.BufferInfo info){
+        if(backups!=null)try{backups.write(v,b,info);}catch(Exception e){backups.close();backups=null;android.util.Log.e("Capture","Backup interrupted",e);}
+    }
     private final MediaProjection projection;
     private final Config config;
     private int width,height;
@@ -47,7 +63,7 @@ final class CaptureEngine implements Runnable {
     private boolean muxStarted,videoEos,videoEndSent,audioEndSent;
     private static final int SR=48000,CHUNK=1024;
     CaptureEngine(Context context,MediaProjection p,Config c,int w,int h,int d,ParcelFileDescriptor f,Listener l){
-        this.context=context.getApplicationContext();projection=p;config=c;width=w;height=h;density=d;destination=f;listener=l;
+        this.context=context.getApplicationContext();pro=new Pro(context);projection=p;config=c;width=w;height=h;density=d;destination=f;listener=l;
     }
     synchronized void toggle(){
         if(stop||started==0)return;
@@ -66,7 +82,9 @@ final class CaptureEngine implements Runnable {
         EncoderSelector.Result selected=EncoderSelector.select(config,width,height,()->stop);
         video=selected.codec;surface=selected.surface;width=selected.width;height=selected.height;activeProfile=selected.label();
         Surface projectionSurface=surface;
-        if(selected.rotated){relay=new ScreenRelay(surface,width,height,selected.fps);projectionSurface=relay.input();muxer.setOrientationHint(90);}
+        bitrate=selected.bitrate;
+        if(pro.on("rescue"))backups=new Backups(context,selected.rotated);
+        if(selected.rotated||pro.gpu()){relay=new ScreenRelay(surface,width,height,selected.fps,selected.rotated,pro,context);projectionSurface=relay.input();if(selected.rotated)muxer.setOrientationHint(90);}
         outputChannels=config.channels;
         if(config.audio!=Config.NONE){
             if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
@@ -75,6 +93,7 @@ final class CaptureEngine implements Runnable {
                 if(outputChannels==2){try{mic=openAudio(false,2);}catch(Exception ignored){}}
                 if(mic==null)mic=openAudio(false,1);
                 micChannels=mic.getChannelCount();
+                if(pro.on("noise"))try{suppressor=android.media.audiofx.NoiseSuppressor.create(mic.getAudioSessionId());if(suppressor!=null)suppressor.setEnabled(true);}catch(Exception ignored){}
             }
             if(config.internal()){
                 try{internal=openAudio(true,2);}
@@ -85,6 +104,8 @@ final class CaptureEngine implements Runnable {
                 internalChannels=internal.getChannelCount();
                 if(outputChannels==2&&internalChannels!=2)throw new IllegalStateException("This device returned a mono internal source. Choose Mono to continue.");
             }
+            if(pro.on("wav"))mixFile=new WaveFile(context,"Mix",outputChannels);
+            if(pro.on("dual")&&mic!=null&&internal!=null){micFile=new WaveFile(context,"Mic",micChannels);internalFile=new WaveFile(context,"Internal",internalChannels);}
             Exception last=null;
             int[] candidates={config.audioKbps,Math.min(config.audioKbps,256),Math.min(config.audioKbps,192),128};
             java.util.HashSet<Integer> used=new java.util.HashSet<>();
@@ -188,6 +209,8 @@ final class CaptureEngine implements Runnable {
     private void encodeAudio(){
         short[] m=null,i=null,chunk=null;
         int offset=0;
+        SoundTools.Delay delay=new SoundTools.Delay(Math.max(0,pro.n("sync")),outputChannels);
+        int skip=Math.max(0,-pro.n("sync"))*48*outputChannels;
         try{
             while(!audioEos&&!abortAudio){
                 // Drain output even while waiting for data, independent of video and screen frame cadence.
@@ -199,8 +222,14 @@ final class CaptureEngine implements Runnable {
                     if((m!=null||sourceDrained(micSource))&&(i!=null||sourceDrained(internalSource))){
                         if(m!=null||i!=null){
                             chunk=AudioMix.mix(m==null?new short[0]:m,m==null?0:m.length,micChannels,i==null?new short[0]:i,i==null?0:i.length,internalChannels,outputChannels);
+                            if(micFile!=null)micFile.append(m);if(internalFile!=null)internalFile.append(i);
                             if(micSource!=null)micSource.recycle(m);if(internalSource!=null)internalSource.recycle(i);
                             m=null;i=null;offset=0;
+                            if(pro.on("limiter"))SoundTools.limit(chunk);
+                            if(mixFile!=null)mixFile.append(chunk);
+                            if(pro.on("meter")){left=SoundTools.peak(chunk,outputChannels,0);right=SoundTools.peak(chunk,outputChannels,1);}
+                            delay.apply(chunk);
+                            if(skip>0){offset=Math.min(skip,chunk.length);skip-=offset;if(offset==chunk.length){chunk=null;continue;}}
                         }
                     }
                 }
@@ -240,7 +269,7 @@ final class CaptureEngine implements Runnable {
         for(Sample s:pending)write(s);pending.clear();pendingBytes=0;
     }
     private void write(Sample s){
-        muxer.writeSampleData(s.isVideo?videoTrack:audioTrack,ByteBuffer.wrap(s.bytes),s.info);
+        backup(s.isVideo,ByteBuffer.wrap(s.bytes),s.info);muxer.writeSampleData(s.isVideo?videoTrack:audioTrack,ByteBuffer.wrap(s.bytes),s.info);
         if(s.isVideo)videoSamples++;
     }
     private boolean drain(MediaCodec codec,boolean v){
@@ -250,7 +279,7 @@ final class CaptureEngine implements Runnable {
             int n=codec.dequeueOutputBuffer(info,0);
             if(n==MediaCodec.INFO_TRY_AGAIN_LATER)return false;
             if(n==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
-                synchronized(muxLock){int track=muxer.addTrack(codec.getOutputFormat());if(v)videoTrack=track;else audioTrack=track;startMuxIfReady();}continue;
+                synchronized(muxLock){MediaFormat fmt=codec.getOutputFormat();if(backups!=null){if(v)backups.video=fmt;else backups.audio=fmt;}int track=muxer.addTrack(fmt);if(v)videoTrack=track;else audioTrack=track;startMuxIfReady();}continue;
             }
             if(n<0)continue;
             boolean eos=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;
@@ -270,7 +299,7 @@ final class CaptureEngine implements Runnable {
                                 // Write straight from the codec output: no video-sized byte[] allocation per frame.
                                 MediaCodec.BufferInfo adjusted=new MediaCodec.BufferInfo();
                                 adjusted.set(info.offset,info.size,pts,info.flags&~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                                muxer.writeSampleData(v?videoTrack:audioTrack,bytes,adjusted);
+                                backup(v,bytes,adjusted);muxer.writeSampleData(v?videoTrack:audioTrack,bytes,adjusted);
                                 if(v)videoSamples++;
                             }else{
                                 Sample s=new Sample(v,bytes,info,pts);pending.add(s);pendingBytes+=s.bytes.length;
@@ -300,6 +329,7 @@ final class CaptureEngine implements Runnable {
                 if(stop&&videoEos&&(aac==null||audioEos))break;
                 if(stopAt>0&&SystemClock.elapsedRealtime()-stopAt>12000)throw new IllegalStateException("Encoder did not finalize in time.");
                 if(!stop&&config.limit>0&&elapsed()>=config.limit*60_000L)stop=true;
+                if(!stop&&pro.on("seconds")&&elapsed()>=pro.n("seconds")*1000L)stop=true;
                 SystemClock.sleep(4);
             }
             if(!muxStarted||videoSamples==0)throw new IllegalStateException("No video frames captured.");
@@ -312,6 +342,9 @@ final class CaptureEngine implements Runnable {
             if(audioThread!=null)try{audioThread.join(2000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
             if(display!=null)try{display.release();}catch(Exception ignored){}
             if(relay!=null){relay.requestClose();relay.awaitClose();}
+            if(suppressor!=null)try{suppressor.release();}catch(Exception ignored){}
+            if(mixFile!=null)mixFile.close();if(micFile!=null)micFile.close();if(internalFile!=null)internalFile.close();
+            if(backups!=null){backups.close();if(saved)for(java.io.File file:Backups.list(context))if(file.lastModified()>=backups.since)file.delete();}
             if(mic!=null)try{mic.release();}catch(Exception ignored){}
             if(internal!=null)try{internal.release();}catch(Exception ignored){}
             if(video!=null)try{video.stop();video.release();}catch(Exception ignored){}

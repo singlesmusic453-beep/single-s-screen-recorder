@@ -2,6 +2,12 @@
 
 A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. V3.0 adds quality-first native resolution negotiation, optional exact-size capture, transposed GPU encoder path and configurable stereo/mono AAC audio; real-device verification is still required.
 
+## 6.0 beta
+
+Studio or Settings → Recording tools. New options default off. Separate WAVs require Internal + microphone. PCM16/48 kHz files go to Music/Single S Capture, in parts around 4 GB. Offset affects MP4 audio only. The limiter cannot repair already clipped input. Mic noise suppression depends on device support.
+Replay queues the most recent 15/30/60 seconds of an active recording for keyframe-aligned export when it ends. The full video is retained. Rescue stores extra completed segments privately until successful finalization. Restore them as individual clips via Recording tools. Incomplete segments can be lost.
+Camera and drawing are overlays for whole display capture. Facecam requires camera and overlay permission. Ghost hides overlay controls, leaving notification controls. Zoom and drawing need the floating toolbar. Fixed blur is approximate and must be checked before sharing. Thermal mode requests lower encoder bitrate and stops at critical heat. Silence cut remuxes a separate copy at video keyframes. Wallpaper softening uses image scaling. Device testing required.
+
 ## V5.1 compatibility hotfix
 
 - Restore framework Activity construction ordering and manifest theme; apply color palettes without recreating the activity, and defer system-bar appearance until the window attaches.
@@ -55,4 +61,4 @@ GitHub Actions workflow **Build Android APK** builds and runs lint on pushes to 
 - Protected content, apps that opt out of audio capture, calls and DRM may not be recordable. Android must approve each session.
 - Output dimensions are fixed per recording and orientation changes may letterbox; floating controls may appear in full-screen recordings. Frame rate is a request, not guaranteed.
 - Countdown remains in app before it moves to background. This version uses notification/tile controls; no secret recording.
-- Facecam, live drawing, live screenshots, streaming, GIF export, cropping, advanced multi-clip timeline and touch indicators are not implemented. Device recording and A/V synchronization tests are still required.
+- Live screenshots, streaming, GIF export, cropping, advanced multi-clip timeline and touch indicators are not implemented. Device recording and A/V synchronization tests are still required.

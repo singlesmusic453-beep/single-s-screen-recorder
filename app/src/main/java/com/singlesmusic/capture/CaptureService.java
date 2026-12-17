@@ -24,6 +24,10 @@ import java.util.Locale;
 
 public class CaptureService extends Service {
     static final String START="capture.start",STOP="capture.stop",PAUSE="capture.pause",MARK="capture.mark",CHANGED="capture.changed";
+    static final String REPLAY="capture.replay",ZOOM="capture.zoom",DRAW="capture.draw";
+    private Pro pro;private LiveTools live;
+    private final java.util.ArrayList<Long> replays=new java.util.ArrayList<>();
+    static volatile String levels="";
     static volatile boolean active,ready,paused;
     static volatile long elapsed;
     static volatile int markerCount;
@@ -47,7 +51,14 @@ public class CaptureService extends Service {
     private final Runnable tick=new Runnable(){public void run(){
         if(!active)return;
         if(engine!=null){elapsed=engine.elapsed();paused=engine.paused();}
-        if(timer!=null)timer.setText(format(elapsed));
+        if(engine!=null&&ready){
+            int thermal=getSystemService(PowerManager.class).getCurrentThermalStatus();
+            engine.thermal(thermal>=PowerManager.THERMAL_STATUS_MODERATE);
+            if(pro.on("thermal")&&thermal>=PowerManager.THERMAL_STATUS_CRITICAL)requestStop();
+            levels=pro.on("meter")&&config.audio!=0?String.format(Locale.US,"L %d%%   R %d%%",engine.left*100/32768,engine.right*100/32768):"";
+            if(engine.hot)levels+="  •  Cooling";
+        }
+        if(timer!=null)timer.setText(format(elapsed)+(levels.isEmpty()?"":"\n"+levels));
         if(pauseButton!=null)pauseButton.setText(paused?"▶":"Ⅱ");
         if(Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
             getSystemService(NotificationManager.class).notify(12,notification());
@@ -64,14 +75,23 @@ public class CaptureService extends Service {
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i==null){stopSelf();return START_NOT_STICKY;}
         String action=i.getAction();
+        if(REPLAY.equals(action)||ZOOM.equals(action)||DRAW.equals(action)){
+            if(ready&&active&&!finishing&&engine!=null){
+                if(REPLAY.equals(action)&&pro.on("replay")&&replays.size()<40){replays.add(engine.elapsed());Toast.makeText(this,"Replay queued for export after stop",Toast.LENGTH_SHORT).show();}
+                if(ZOOM.equals(action)&&pro.on("zoom"))engine.zoom();
+                if(DRAW.equals(action)&&live!=null)live.draw();
+            }else if(!active)stopSelf();
+            return START_NOT_STICKY;
+        }
         if(MARK.equals(action)){mark();return START_NOT_STICKY;}
         if(STOP.equals(action)){requestStop();return START_NOT_STICKY;}
         if(PAUSE.equals(action)){if(engine!=null&&ready&&!finishing){engine.toggle();paused=engine.paused();broadcast();}return START_NOT_STICKY;}
         if(!START.equals(action)||active)return START_NOT_STICKY;
-        config=Config.read(this);active=true;ready=false;paused=false;elapsed=0;finishing=false;status="Optimizing video encoder…";activeProfile="";markers.clear();markerCount=0;
+        pro=new Pro(this);levels="";replays.clear();config=Config.read(this);active=true;ready=false;paused=false;elapsed=0;finishing=false;status="Optimizing video encoder…";activeProfile="";markers.clear();markerCount=0;
         try{
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             if(Build.VERSION.SDK_INT>=30&&config.microphone())type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            if(Build.VERSION.SDK_INT>=30&&pro.on("face")&&Settings.canDrawOverlays(this)&&checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             startForeground(12,notification(),type);
             Intent consent=Build.VERSION.SDK_INT>=33?i.getParcelableExtra("consent",Intent.class):i.getParcelableExtra("consent");
             if(consent==null)throw new IllegalArgumentException("Screen capture permission was not provided.");
@@ -93,7 +113,7 @@ public class CaptureService extends Service {
             wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SingleSCapture:recording");
             wake.acquire(12L*60*60*1000);
             engine=new CaptureEngine(this,projection,config,size[0],size[1],metrics.densityDpi,fd,new CaptureEngine.Listener(){
-                public void ready(){main.post(()->{if(finishing)return;ready=true;activeProfile=engine.profile();status="Recording";if(config.floating&&Settings.canDrawOverlays(CaptureService.this))showBubble();broadcast();});}
+                public void ready(){main.post(()->{if(finishing)return;ready=true;activeProfile=engine.profile();status="Recording";live=new LiveTools(CaptureService.this,CaptureService.this::mark);live.start();if(config.floating&&!pro.on("ghost")&&Settings.canDrawOverlays(CaptureService.this))showBubble();broadcast();});}
                 public void finished(boolean saved,String error){main.post(()->finish(saved,error));}
             });
             new Thread(engine,"capture-encoder").start();
@@ -116,10 +136,14 @@ public class CaptureService extends Service {
     }
     private void finish(boolean saved,String error){
         if(!active)return;
-        main.removeCallbacks(tick);removeBubble();finishing=true;
+        main.removeCallbacks(tick);removeBubble();if(live!=null)live.close();finishing=true;levels="";
         if(output!=null){
             try{if(saved){ContentValues v=new ContentValues();v.put(MediaStore.Video.Media.IS_PENDING,0);getContentResolver().update(output,v,null,null);if(!markers.isEmpty())StudioStore.saveMarkers(this,output,markers);}else getContentResolver().delete(output,null,null);}
             catch(Exception e){saved=false;error=e.getMessage();}
+        }
+        if(saved&&!replays.isEmpty()){
+            final Uri source=output;final java.util.List<Long> times=new java.util.ArrayList<>(replays);final long span=pro.n("replay")*1000L;
+            new Thread(()->{for(long end:times)try{MediaTools.trim(getApplicationContext(),source,Math.max(0,end-span)*1000,end*1000);}catch(Exception e){main.post(()->Toast.makeText(this,"Replay export failed",Toast.LENGTH_SHORT).show());}},"replay-export").start();
         }
         if(projection!=null){try{projection.stop();}catch(Exception ignored){}projection=null;}
         if(wake!=null&&wake.isHeld())wake.release();
@@ -137,9 +161,10 @@ public class CaptureService extends Service {
     private Notification notification(){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi=PendingIntent.getActivity(this,11,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b=new Notification.Builder(this,"capture").setSmallIcon(R.drawable.ic_capture).setContentTitle(finishing?"Saving capture…":paused?"Capture paused":"Single S Capture").setContentText(format(elapsed)+"  •  "+(ready&&!finishing?activeProfile:status)).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).setVisibility(Notification.VISIBILITY_PUBLIC);
+        Notification.Builder b=new Notification.Builder(this,"capture").setSmallIcon(R.drawable.ic_capture).setContentTitle(finishing?"Saving capture…":paused?"Capture paused":"Single S Capture").setContentText(format(elapsed)+"  •  "+(ready&&!finishing?(levels.isEmpty()?activeProfile:levels):status)).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).setVisibility(Notification.VISIBILITY_PUBLIC);
         if(ready&&!finishing)b.addAction(new Notification.Action.Builder(null,paused?"Resume":"Pause",action(PAUSE,1)).build());
-        if(ready&&!finishing&&!paused)b.addAction(new Notification.Action.Builder(null,"Mark moment",action(MARK,3)).build());
+        if(ready&&!finishing&&!paused&&pro.on("replay"))b.addAction(new Notification.Action.Builder(null,"Replay "+pro.n("replay")+"s",action(REPLAY,4)).build());
+        else if(ready&&!finishing&&!paused)b.addAction(new Notification.Action.Builder(null,"Mark moment",action(MARK,3)).build());
         b.addAction(new Notification.Action.Builder(null,"Stop & save",action(STOP,2)).build());
         return b.build();
     }
@@ -149,10 +174,13 @@ public class CaptureService extends Service {
         try{
             wm=getSystemService(WindowManager.class);
             bubble=new LinearLayout(this);bubble.setGravity(Gravity.CENTER_VERTICAL);bubble.setPadding(dp(10),dp(4),dp(4),dp(4));
-            GradientDrawable bg=new GradientDrawable();bg.setColor(Color.rgb(27,27,34));bg.setCornerRadius(dp(28));bg.setStroke(dp(1),0xFF45454C);bubble.setBackground(bg);
+            GradientDrawable bg=new GradientDrawable();bg.setColor(pro.n("bubble")==1?0xda243a54:0xf21b1b22);bg.setCornerRadius(dp(pro.n("bubble")==1?10:28));bg.setStroke(dp(1),0xFF45454C);bubble.setBackground(bg);
             timer=new TextView(this);timer.setTextColor(Color.WHITE);timer.setTextSize(13);timer.setPadding(dp(4),0,dp(8),0);timer.setText(format(elapsed));bubble.addView(timer);
             pauseButton=overlayButton("Ⅱ",()->{if(engine!=null){engine.toggle();paused=engine.paused();pauseButton.setText(paused?"▶":"Ⅱ");broadcast();}});
-            bubble.addView(pauseButton);TextView mark=overlayButton("◇",this::mark);mark.setContentDescription("Mark moment");bubble.addView(mark);bubble.addView(overlayButton("■",this::requestStop));
+            bubble.addView(pauseButton);TextView mark=overlayButton("◇",this::mark);mark.setContentDescription("Mark moment");if(pro.n("bubble")!=2)bubble.addView(mark);
+            if(pro.on("zoom"))bubble.addView(overlayButton("2×",()->engine.zoom()));
+            if(pro.on("draw"))bubble.addView(overlayButton("✎",()->live.draw()));
+            bubble.addView(overlayButton("■",this::requestStop));
             bubbleParams=new WindowManager.LayoutParams(-2,dp(48),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT);
             bubbleParams.gravity=Gravity.TOP|Gravity.START;bubbleParams.x=dp(12);bubbleParams.y=dp(100);
             timer.setOnTouchListener(new View.OnTouchListener(){float x,y;int ox,oy;public boolean onTouch(View v,android.view.MotionEvent e){
@@ -165,6 +193,6 @@ public class CaptureService extends Service {
     private TextView overlayButton(String s,Runnable r){TextView t=new TextView(this);t.setText(s);t.setTextSize(19);t.setTextColor(0xFFFF645E);t.setGravity(Gravity.CENTER);t.setLayoutParams(new LinearLayout.LayoutParams(dp(44),-1));t.setOnClickListener(v->r.run());return t;}
     private void removeBubble(){if(bubble!=null&&wm!=null)try{wm.removeView(bubble);}catch(Exception ignored){}bubble=null;timer=null;pauseButton=null;}
     static String format(long ms){long s=ms/1000;return String.format(Locale.US,"%02d:%02d:%02d",s/3600,s/60%60,s%60);}
-    @Override public void onDestroy(){main.removeCallbacks(tick);removeBubble();if(engine!=null&&active)engine.stop();try{unregisterReceiver(screenOff);}catch(Exception ignored){}super.onDestroy();}
+    @Override public void onDestroy(){main.removeCallbacks(tick);removeBubble();if(live!=null)live.close();if(engine!=null&&active)engine.stop();try{unregisterReceiver(screenOff);}catch(Exception ignored){}super.onDestroy();}
     @Override public IBinder onBind(Intent i){return null;}
 }

@@ -18,7 +18,9 @@ final class CaptureTheme {
         new CaptureTheme("Midnight","Navy · ice blue",0xff080f20,0xff142239,0xff1d304d,0xff30496a,0xffedf5ff,0xffa5b9d5,0xff80bfff,0xff7dddc3,false,R.style.ThemeMidnight),
         new CaptureTheme("Crimson","Oxide · red",0xff150b10,0xff24151c,0xff36202b,0xff563041,0xffffedf3,0xffcaa5b2,0xffff8197,0xffade4ba,false,R.style.ThemeCrimson),
         new CaptureTheme("Ocean","Deep teal · mint",0xff071618,0xff10272b,0xff1c3639,0xff315258,0xffeafffa,0xffa3c1bd,0xff69e5c4,0xffa3ebad,false,R.style.ThemeOcean),
-        new CaptureTheme("Ivory","Porcelain · ink",0xfff2f1ed,0xffffffff,0xffe7e6e1,0xffd2d2cb,0xff191b22,0xff59616c,0xff294e8f,0xff12674b,true,R.style.ThemeIvory)
+        new CaptureTheme("Ivory","Porcelain · ink",0xfff2f1ed,0xffffffff,0xffe7e6e1,0xffd2d2cb,0xff191b22,0xff59616c,0xff294e8f,0xff12674b,true,R.style.ThemeIvory),
+        new CaptureTheme("AMOLED","True black · pearl",0xff000000,0xff0b0b0b,0xff171717,0xff262626,0xffffffff,0xffbfbfbf,0xfff9f9ff,0xff97ebbd,false,R.style.ThemeMonochrome),
+        new CaptureTheme("Liquid Glass","Frosted · sapphire",0xff0b1020,0xff172338,0xff223348,0xff435879,0xfff2f8ff,0xffb6cce2,0xff8bd7ff,0xff92ebd3,false,R.style.ThemeMidnight)
     };
     static CaptureTheme selected(Context c){return ALL[index(c)];}
     static int index(Context c){

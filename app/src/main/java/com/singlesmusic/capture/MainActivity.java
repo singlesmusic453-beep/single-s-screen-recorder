@@ -24,7 +24,7 @@ import android.widget.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private CaptureTheme theme;
+    private CaptureTheme theme;private Pro pro;private int contrast;
     private int BG,PANEL,BORDER,INK,MUTED,ACCENT,SOFT,GREEN;
     private TextView markMoment;
     private boolean favoritesOnly;
@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle b){
         // Keep the framework's manifest theme and Activity startup path identical to V4.
         // Theme selection and vendor-specific system UI work happen only after super.onCreate.
-        super.onCreate(b);
+        super.onCreate(b);pro=new Pro(this);
         initializing=true;
         android.content.SharedPreferences startup=getSharedPreferences("startup_health",0);
         boolean interrupted=startup.getBoolean("pending",false);
@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         applyPalette(recoveryMode?CaptureTheme.ALL[0]:CaptureTheme.selected(this));
         try{
             config=Config.read(this);
-            page=b!=null?Math.max(0,Math.min(3,b.getInt("page",0))):getIntent().getBooleanExtra("library",false)?1:0;
+            page=b!=null?Math.max(0,Math.min(4,b.getInt("page",0))):getIntent().getBooleanExtra("library",false)?1:0;
             if(recoveryMode){showRecovery(launchError);}else render();
         }catch(RuntimeException ex){
             recover(ex);
@@ -67,6 +67,9 @@ public class MainActivity extends Activity {
     }
     private void applyPalette(CaptureTheme value){
         theme=value;BG=value.bg;PANEL=value.panel;BORDER=value.border;INK=value.ink;MUTED=value.muted;ACCENT=value.accent;SOFT=value.soft;GREEN=value.positive;
+        if(pro.on("accent"))ACCENT=pro.n("accent");
+        contrast=Color.luminance(ACCENT)>.18f?Color.BLACK:Color.WHITE;
+        if(value.name.equals("Liquid Glass")){PANEL=0xe51a2438;SOFT=0xdd283855;}
     }
     private void applySystemBars(){
         try{
@@ -93,7 +96,7 @@ public class MainActivity extends Activity {
         TextView message=new TextView(this);message.setText("Recovery mode\nYour recordings and recording settings are retained. Retry the normal interface with the default theme.");message.setTextColor(0xffcccccc);message.setTextSize(15);message.setPadding(0,dp(18),0,dp(18));layout.addView(message);
         Button retry=new Button(this);retry.setText("Retry normal interface");retry.setOnClickListener(v->{CaptureTheme.select(this,0);recoveryMode=false;applyPalette(CaptureTheme.ALL[0]);try{config=Config.read(this);page=0;render();if(recoveryMode)return;applySystemBars();getSharedPreferences("startup_health",0).edit().remove("last_error").putBoolean("pending",false).apply();}catch(RuntimeException ex){recover(ex);}});layout.addView(retry,new LinearLayout.LayoutParams(-1,-2));
         Button start=new Button(this);start.setText("Start / stop recording");start.setOnClickListener(v->{if(CaptureService.active)send(CaptureService.STOP);else begin();});layout.addView(start,new LinearLayout.LayoutParams(-1,-2));
-        Button copy=new Button(this);copy.setText("Copy error report");copy.setOnClickListener(v->{android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("Single S launch report","Capture 5.1 • Android "+Build.VERSION.SDK_INT+" • "+reason));Toast.makeText(this,"Error report copied",Toast.LENGTH_SHORT).show();});layout.addView(copy,new LinearLayout.LayoutParams(-1,-2));setContentView(layout);
+        Button copy=new Button(this);copy.setText("Copy error report");copy.setOnClickListener(v->{android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("Single S launch report","Capture 6.0 • Android "+Build.VERSION.SDK_INT+" • "+reason));Toast.makeText(this,"Error report copied",Toast.LENGTH_SHORT).show();});layout.addView(copy,new LinearLayout.LayoutParams(-1,-2));setContentView(layout);
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(recoveryMode)return;if(i.getBooleanExtra("library",false)){page=1;render();}else if(i.getBooleanExtra("quickRecord",false)){page=0;render();begin();}}
     @Override protected void onResume(){super.onResume();if(!recoveryMode&&config!=null&&!initializing){try{config=Config.read(this);if(page==1)render();else refreshState();}catch(RuntimeException ex){recover(ex);}}handler.removeCallbacks(statusRefresh);handler.post(statusRefresh);}
@@ -110,7 +113,7 @@ public class MainActivity extends Activity {
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setIncludeFontPadding(false);return t;}
     private void gap(LinearLayout l,int h){View v=new View(this);l.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
     private void add(LinearLayout l,View v,int height){l.addView(v,new LinearLayout.LayoutParams(-1,height<0?height:dp(height)));}
-    private TextView button(String label,int color,Runnable action){TextView t=text(label,15,color==ACCENT?theme.onAccent:INK,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(12),dp(12),dp(12));t.setBackground(ripple(color,18,color==PANEL?BORDER:0));t.setOnClickListener(v->action.run());return t;}
+    private TextView button(String label,int color,Runnable action){TextView t=text(label,15,color==ACCENT?contrast:INK,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(12),dp(12),dp(12));t.setBackground(ripple(color,18,color==PANEL?BORDER:0));t.setOnClickListener(v->action.run());return t;}
     private LinearLayout card(){LinearLayout l=vertical();l.setBackground(rounded(PANEL,24,0));l.setPadding(dp(18),dp(18),dp(18),dp(18));return l;}
     private void render(){
         if(recoveryMode)return;
@@ -118,6 +121,9 @@ public class MainActivity extends Activity {
     }
     private void renderContent(){
         root=vertical();root.setBackgroundColor(BG);
+        final LinearLayout target=root;
+        if(theme.name.equals("Liquid Glass"))target.setBackground(gradient(new int[]{0xff244364,0xff13192e,0xff292041},0,0));
+        if(pro.on("wall")&&!imageWorker.isShutdown())imageWorker.execute(()->{try{Bitmap b=Pro.wallpaper(this,pro.n("wall"));if(b!=null)handler.post(()->{if(target!=root||isDestroyed())return;android.graphics.drawable.BitmapDrawable wallpaper=new android.graphics.drawable.BitmapDrawable(getResources(),b);wallpaper.setColorFilter(theme.light?0x99ffffff:0x88000000,android.graphics.PorterDuff.Mode.SRC_ATOP);target.setBackground(wallpaper);});}catch(Exception ignored){}});
         root.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);}return insets;});
         if(Build.VERSION.SDK_INT<35)root.setOnApplyWindowInsetsListener(null);
         setContentView(root);
@@ -131,11 +137,11 @@ public class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);
         body=vertical();body.setPadding(dp(19),dp(7),dp(19),dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         timer=null;state=null;record=null;pause=null;actualProfile=null;orbit=null;markMoment=null;
-        if(page==0)home();else if(page==1)library();else if(page==2)studio();else settings();
+        if(page==0)home();else if(page==1)library();else if(page==2)studio();else if(page==4)advanced();else settings();
         nav=horizontal();nav.setPadding(dp(12),dp(7),dp(12),dp(7));nav.setBackgroundColor(PANEL);
         String[] labels={"Capture","Library","Studio","Settings"},glyphs={"capture","library","studio","settings"};
         for(int j=0;j<labels.length;j++){final int p=j;LinearLayout item=vertical();item.setGravity(Gravity.CENTER);int col=j==page?ACCENT:MUTED;
-            LinearLayout iconWrap=vertical();iconWrap.setGravity(Gravity.CENTER);if(j==page)iconWrap.setBackground(rounded(CaptureTheme.blend(PANEL,ACCENT,.16f),18,0));
+            LinearLayout iconWrap=vertical();iconWrap.setGravity(Gravity.CENTER);if(j==page||page==4&&j==3)iconWrap.setBackground(rounded(CaptureTheme.blend(PANEL,ACCENT,.16f),18,0));
             StudioIcon icon=new StudioIcon(this,glyphs[j],col);iconWrap.addView(icon,new LinearLayout.LayoutParams(dp(24),dp(24)));item.addView(iconWrap,new LinearLayout.LayoutParams(dp(60),dp(34)));
             gap(item,4);TextView l=text(labels[j],12,col,true);item.addView(l);item.setOnClickListener(w->{if(page!=p){page=p;render();}});item.setContentDescription(labels[j]);nav.addView(item,new LinearLayout.LayoutParams(0,dp(62),1));}
         add(root,nav,-2);refreshState();root.post(this::applySystemBars);
@@ -147,7 +153,8 @@ public class MainActivity extends Activity {
         LinearLayout hero=card();hero.setGravity(Gravity.CENTER_HORIZONTAL);hero.setBackground(gradient(new int[]{CaptureTheme.blend(PANEL,ACCENT,.16f),PANEL,CaptureTheme.blend(PANEL,ACCENT,.035f)},30,BORDER));hero.setPadding(dp(18),dp(17),dp(18),dp(17));
         LinearLayout top=horizontal();TextView mode=text(config.strict?"Exact resolution":"Hardware capture",12,GREEN,true);mode.setPadding(dp(11),dp(7),dp(11),dp(7));mode.setBackground(rounded(CaptureTheme.blend(PANEL,GREEN,.13f),16,0));top.addView(mode);
         TextView mp4=text("MP4",12,MUTED,true);mp4.setGravity(Gravity.END);top.addView(mp4,new LinearLayout.LayoutParams(0,-2,1));add(hero,top,-2);
-        gap(hero,8);orbit=new StudioIcon.RecordOrbit(this,ACCENT,SOFT,theme.onAccent);hero.addView(orbit,new LinearLayout.LayoutParams(dp(134),dp(134)));
+        gap(hero,8);orbit=new StudioIcon.RecordOrbit(this,ACCENT,SOFT,contrast);hero.addView(orbit,new LinearLayout.LayoutParams(dp(134),dp(134)));
+        if(pro.on("pulse")){android.animation.ObjectAnimator pulse=android.animation.ObjectAnimator.ofFloat(orbit,"alpha",1f,.66f,1f);pulse.setDuration(1800);pulse.setRepeatCount(-1);orbit.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View v){pulse.start();}public void onViewDetachedFromWindow(View v){pulse.cancel();}});if(orbit.isAttachedToWindow())pulse.start();}
         timer=text("00:00:00",38,INK,false);timer.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));timer.setLetterSpacing(.04f);hero.addView(timer);gap(hero,7);
         state=text("Ready to record",13,MUTED,false);state.setGravity(Gravity.CENTER);hero.addView(state);
         actualProfile=text("",12,GREEN,true);actualProfile.setGravity(Gravity.CENTER);gap(hero,5);hero.addView(actualProfile);
@@ -162,11 +169,11 @@ public class MainActivity extends Activity {
         section("Quick controls","Profiles",this::profiles);
         LinearLayout options=horizontal();quick(options,"audio","Audio source",audioName(config.audio),()->choice("Audio source",new String[]{"No audio","Microphone","Internal audio","Internal + microphone"},config.audio,n->config.audio=n));
         quick(options,"timer","Countdown",config.countdown==0?"Off":config.countdown+" sec",this::seconds);add(body,options,-2);gap(body,10);
-        LinearLayout setup=card();setup.setPadding(dp(15),dp(7),dp(15),dp(7));row(setup,"Audio channels",config.channels==2?"Stereo L/R":"Mono",this::audioChannels);row(setup,"Recording preset",presetName(),this::preset);row(setup,"Auto-stop",config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->config.limit=n));add(body,setup,-2);gap(body,15);
+        LinearLayout setup=card();setup.setPadding(dp(15),dp(7),dp(15),dp(7));row(setup,"Audio channels",config.channels==2?"Stereo L/R":"Mono",this::audioChannels);row(setup,"Recording preset",presetName(),this::preset);row(setup,"Auto-stop",pro.on("seconds")?pro.n("seconds")+" sec":config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->{config.limit=n;pro.put("seconds",0);}));add(body,setup,-2);gap(body,15);
         LinearLayout storage=horizontal();StudioIcon drive=new StudioIcon(this,"storage",MUTED);storage.addView(drive,new LinearLayout.LayoutParams(dp(21),dp(21)));TextView free=text(storageText(),12,MUTED,false);free.setPadding(dp(8),0,0,0);storage.addView(free);add(body,storage,-2);
     }
     private String presetName(){if(config.resolution==0)return config.strict?"Native exact":config.fps==30&&config.mbps==16&&!config.qualityBoost?"Native smooth":"Native quality";if(config.resolution==720&&config.fps==30&&config.mbps==12)return "Balanced";if(config.resolution==480&&config.fps==30&&config.mbps==4)return "Compact";if(config.resolution==1080&&config.fps==60)return "Gameplay";if(config.resolution==1080&&config.fps==30)return "High quality";return "Custom";}
-    private String storageText(){try{StatFs stats=new StatFs(Environment.getExternalStorageDirectory().getAbsolutePath());return String.format(Locale.US,"%.1f GB free  •  ~%.0f MB/min",stats.getAvailableBytes()/1e9,config.mbps*7.5);}catch(Exception e){return "Saved locally in Movies / Single S Capture";}}
+    private String storageText(){try{StatFs stats=new StatFs(Environment.getExternalStorageDirectory().getAbsolutePath());double rate=(config.mbps*(pro.on("rescue")?2:1)+(config.audio==0?0:config.audioKbps/1000.0+(pro.on("wav")?.768*config.channels:0)+(pro.on("dual")?3.072:0)))*7.5;return String.format(Locale.US,"%.1f GB free  •  ~%.0f min remaining",stats.getAvailableBytes()/1e9,Math.max(0,stats.getAvailableBytes()/1e6-300)/rate);}catch(Exception e){return "Saved locally in Movies / Single S Capture";}}
     private void metric(LinearLayout l,String a,String b,Runnable on){LinearLayout c=vertical();c.setGravity(Gravity.CENTER);c.setBackground(ripple(PANEL,19,BORDER));c.setPadding(dp(5),dp(15),dp(5),dp(15));TextView n=text(a,18,INK,true);n.setGravity(Gravity.CENTER);c.addView(n);gap(c,7);c.addView(text(b,11,MUTED,false));c.setOnClickListener(v->on.run());LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);l.addView(c,p);}
     private void quick(LinearLayout l,String icon,String title,String value,Runnable on){LinearLayout c=vertical();c.setBackground(ripple(PANEL,20,BORDER));c.setPadding(dp(14),dp(13),dp(12),dp(13));StudioIcon i=new StudioIcon(this,icon,ACCENT);c.addView(i,new LinearLayout.LayoutParams(dp(24),dp(24)));gap(c,12);c.addView(text(title,12,MUTED,false));gap(c,5);TextView v=text(value,15,INK,true);v.setMaxLines(1);v.setEllipsize(TextUtils.TruncateAt.END);c.addView(v);c.setOnClickListener(w->on.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);l.addView(c,lp);}
     private void row(LinearLayout l,String a,String b,Runnable r){LinearLayout line=horizontal();line.setMinimumHeight(dp(54));line.setBackground(ripple(Color.TRANSPARENT,12,0));TextView label=text(a,15,INK,true);line.addView(label,new LinearLayout.LayoutParams(0,-2,1));TextView detail=text(b,13,MUTED,false);detail.setGravity(Gravity.END);detail.setMaxWidth(dp(150));detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);line.addView(detail,new LinearLayout.LayoutParams(-2,-2));StudioIcon arrow=new StudioIcon(this,"arrow",MUTED);LinearLayout.LayoutParams arrowParams=new LinearLayout.LayoutParams(dp(16),dp(16));arrowParams.leftMargin=dp(6);line.addView(arrow,arrowParams);line.setOnClickListener(v->r.run());add(l,line,-2);}
@@ -178,8 +185,11 @@ public class MainActivity extends Activity {
     private void seconds(){chooseInts("Countdown",new String[]{"Off","3 seconds","5 seconds","10 seconds"},new int[]{0,3,5,10},config.countdown,n->config.countdown=n);}
     private void audioChannels(){choice("Audio channels",new String[]{"Mono (1 channel)","Stereo L/R (2 channels)"},config.channels==2?1:0,n->config.channels=n+1);}
     private void preset(){choice("Quality preset",new String[]{"Native smooth • 30 fps / 16 Mbps (recommended)","Native quality • 30 fps / 32 Mbps","Native exact • no resolution downgrade / 32 Mbps","1080p high fidelity • 30 fps / 24 Mbps","1080p gameplay • 60 fps / 48 Mbps","Balanced • 720p / 30 fps / 12 Mbps","Compact • 480p / 30 fps / 4 Mbps"},-1,n->{int[] r={0,0,0,1080,1080,720,480},f={30,30,30,30,60,30,30},b={16,32,32,24,48,12,4};config.resolution=r[n];config.fps=f[n];config.mbps=b[n];config.strict=n==2;config.qualityBoost=n>=1&&n<=4;if(n==0)config.hevc=false;});}
+    private void openTools(){if(CaptureService.active){toast("Finish recording to edit tools");return;}page=4;render();}
+    @Override public void onBackPressed(){if(page==4){page=3;render();}else super.onBackPressed();}
     private void settings(){
         heading("Settings","");
+        add(body,button("Recording tools",ACCENT,this::openTools),50);gap(body,12);
         LinearLayout appearance=card();appearance.addView(text("Appearance",18,INK,true));row(appearance,"App theme",theme.name,this::themes);row(appearance,"Saved profiles",String.valueOf(StudioStore.names(this).length),this::profiles);add(body,appearance,-2);gap(body,14);
         LinearLayout v=card();v.addView(text("Video",18,INK,true));gap(v,8);
         row(v,"Quality preset","Select",this::preset);
@@ -197,7 +207,7 @@ public class MainActivity extends Activity {
         row(a,"Audio bitrate",config.audioKbps+" kb/s",()->chooseInts("AAC bitrate",new String[]{"128 kb/s","192 kb/s","256 kb/s","320 kb/s"},new int[]{128,192,256,320},config.audioKbps,n->config.audioKbps=n));
         a.addView(text("48 kHz AAC. Stereo preserves internal left/right audio; a mono-only microphone may be duplicated across both channels.",12,MUTED,false));
         row(a,"Countdown",config.countdown==0?"Off":config.countdown+" seconds",this::seconds);
-        row(a,"Auto-stop",config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->config.limit=n));
+        row(a,"Auto-stop",pro.on("seconds")?pro.n("seconds")+" sec":config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->{config.limit=n;pro.put("seconds",0);}));
         toggle(a,"Stop when screen locks",config.stopOnLock,x->config.stopOnLock=x);
         toggle(a,"Floating controls",config.floating,x->{config.floating=x;if(x&&!Settings.canDrawOverlays(this))startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));});
         gap(a,6);a.addView(text("Floating controls may be visible in full-screen recordings. Add the Capture tile from your phone's Quick Settings editor.",12,MUTED,false));add(body,a,-2);gap(body,14);
@@ -209,6 +219,7 @@ public class MainActivity extends Activity {
         if(timer!=null)timer.setText(CaptureService.format(CaptureService.elapsed));
         if(state!=null){state.setText(CaptureService.paused?"Paused":CaptureService.status);state.setTextColor(CaptureService.status.startsWith("Capture failed")?ACCENT:MUTED);}
         if(actualProfile!=null){actualProfile.setText(CaptureService.activeProfile.isEmpty()?(config.strict?"Exact selected resolution":"Highest compatible resolution")+" • "+(config.audio==Config.NONE?"Silent":config.channels==2?"Stereo":"Mono"):CaptureService.activeProfile);}
+        if(actualProfile!=null&&CaptureService.active&&!CaptureService.levels.isEmpty())actualProfile.append("\n"+CaptureService.levels);
         if(orbit!=null)orbit.state(CaptureService.active,CaptureService.paused);
         if(record!=null)record.setText(CaptureService.active?"Stop & save":"Start recording");
         if(markMoment!=null){markMoment.setVisibility(CaptureService.active&&CaptureService.ready&&!CaptureService.paused?View.VISIBLE:View.GONE);markMoment.setText("Mark moment  ·  "+CaptureService.markerCount);}
@@ -218,13 +229,16 @@ public class MainActivity extends Activity {
     private void begin(){
         if(CaptureService.active||launching)return;launching=true;
         config=Config.read(this);
+        if((pro.on("face")||pro.on("draw")||pro.on("zoom"))&&!Settings.canDrawOverlays(this)){launching=false;toast("Allow display over other apps for live tools");startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;}
+        if(pro.on("logo")&&!new java.io.File(getFilesDir(),"logo.png").exists()){launching=false;toast("Choose a watermark logo first.");return;}
         ArrayList<String> permissions=new ArrayList<>();
+        if(pro.on("face")&&checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)permissions.add(Manifest.permission.CAMERA);
         if(config.audio!=Config.NONE&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)permissions.add(Manifest.permission.RECORD_AUDIO);
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permissions.add(Manifest.permission.POST_NOTIFICATIONS);
         if(!permissions.isEmpty()){requestPermissions(permissions.toArray(new String[0]),50);return;}
         requestCapture();
     }
-    @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){super.onRequestPermissionsResult(code,p,results);if(code!=50)return;
+    @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){super.onRequestPermissionsResult(code,p,results);if(code!=50)return;if(pro.on("face")&&checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){launching=false;toast("Allow camera or turn facecam off");return;}
         if(config.audio!=Config.NONE&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){launching=false;toast("Allow microphone/audio access or select Silent audio.");return;}requestCapture();}
     private void countdown(){
         if(config.countdown==0){launchService();return;}
@@ -233,12 +247,12 @@ public class MainActivity extends Activity {
         handler.postDelayed(new Runnable(){public void run(){if(!launching||countdownDialog==null||!countdownDialog.isShowing())return;left[0]--;if(left[0]==0){countdownDialog.dismiss();countdownDialog=null;launchService();}else{countdownDialog.setMessage("Starting in "+left[0]+"…");handler.postDelayed(this,1000);}}},1000);
     }
     private void requestCapture(){try{startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(),51);}catch(Exception e){launching=false;toast(e.getMessage());}}
-    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req!=51)return;
+    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==81||req==82){if(result==RESULT_OK&&data!=null&&data.getData()!=null){String k=req==81?"wall":"logo";runEdit("Preparing image…",()->{Pro.importImage(this,data.getData(),k);pro.put(k,req==81?12:75);});}return;}if(req!=51)return;
         if(result!=RESULT_OK||data==null){launching=false;toast("Screen recording canceled.");return;}
         captureConsent=data;countdown();}
     private void launchService(){launching=false;Intent data=captureConsent;captureConsent=null;if(data==null)return;
         Intent service=new Intent(this,CaptureService.class).setAction(CaptureService.START).putExtra("result",RESULT_OK).putExtra("consent",data);
-        try{startForegroundService(service);moveTaskToBack(true);}catch(Exception e){toast("Unable to start recording: "+e.getMessage());}}
+        try{startForegroundService(service);handler.postDelayed(()->{if(!isFinishing()&&CaptureService.active)moveTaskToBack(true);},400);}catch(Exception e){toast("Unable to start recording: "+e.getMessage());}}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private static final class Clip{Uri uri;String name;long ms,bytes;}
     private ArrayList<Clip> clips(){
@@ -311,14 +325,71 @@ public class MainActivity extends Activity {
     private void trim(Clip c){LinearLayout box=vertical();box.setPadding(dp(20),dp(12),dp(20),dp(8));EditText start=new EditText(dialogContext()),end=new EditText(dialogContext());start.setInputType(8194);end.setInputType(8194);start.setHint("Start (seconds)");end.setHint("End (seconds)");start.setText("0");end.setText(String.format(Locale.US,"%.2f",c.ms/1000.0));box.addView(start);box.addView(end);box.addView(text("Creates a new MP4 starting at the nearest earlier keyframe. Original stays unchanged.",12,MUTED,false));
         new AlertDialog.Builder(dialogContext()).setTitle("Trim a copy").setView(box).setPositiveButton("Export",(d,n)->{try{double a=Double.parseDouble(start.getText().toString()),b=Double.parseDouble(end.getText().toString());if(!Double.isFinite(a)||!Double.isFinite(b)||a<0||b<=a||b>c.ms/1000.0+.05)throw new IllegalArgumentException("Choose a valid time range.");runEdit("Trimming…",()->MediaTools.trim(this,c.uri,(long)(a*1e6),(long)(b*1e6)));}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
     private void frame(Clip c){EditText t=new EditText(dialogContext());t.setInputType(8194);t.setHint("Time (seconds)");t.setText("0");new AlertDialog.Builder(dialogContext()).setTitle("Export screenshot from video").setView(t).setPositiveButton("Save PNG",(d,n)->{try{double v=Double.parseDouble(t.getText().toString());if(!Double.isFinite(v)||v<0||v>c.ms/1000.0)throw new IllegalArgumentException("Choose a valid time.");runEdit("Exporting frame…",()->MediaTools.frame(this,c.uri,(long)(v*1e6)));}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
+    private void pickPro(String title,String key,String[] names,int... values){
+        choice(title,names,index(values,pro.n(key)),i->{
+            int value=values[i];pro.put(key,value);
+            if(value>0&&(key.equals("draw")||key.equals("zoom"))){config.floating=true;pro.put("ghost",0);}
+            if(value>0&&(key.equals("draw")||key.equals("zoom")||key.equals("face"))&&!Settings.canDrawOverlays(this))startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
+            if(key.equals("seconds"))config.limit=0;
+            applyPalette(CaptureTheme.selected(this));
+        });
+    }
+    private void option(LinearLayout panel,String name,String key){toggle(panel,name,pro.on(key),x->{pro.put(key,x?1:0);if(key.equals("dual")&&x){config.audio=Config.BOTH;toast("Internal + microphone selected");}if(key.equals("ghost")&&x)config.floating=false;});}
+    private void imagePick(int code){if(CaptureService.active)return;startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),code);}
+    private void region(){
+        LinearLayout l=vertical();EditText[] e=new EditText[4];int[] def={10,10,90,30};String[] keys={"x","y","r","b"};
+        for(int j=0;j<4;j++){e[j]=new EditText(dialogContext());e[j].setInputType(2);e[j].setText(String.valueOf(pro.n("mask")==4?pro.n(keys[j]):def[j]));l.addView(e[j]);}
+        new AlertDialog.Builder(dialogContext()).setTitle("Left, top, right, bottom (%)").setView(l).setPositiveButton("Apply",(d,i)->{
+            try{int[] n=new int[4];for(int j=0;j<4;j++){n[j]=Integer.parseInt(e[j].getText().toString());if(n[j]<0||n[j]>100)throw new Exception();}if(n[0]>=n[2]||n[1]>=n[3])throw new Exception();for(int j=0;j<4;j++)pro.put(keys[j],n[j]);pro.put("mask",4);render();}catch(Exception ex){toast("Enter a rectangle inside 0–100%.");}
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void advanced(){
+        heading("Recording tools","");
+        LinearLayout a=card();a.addView(text("Audio studio",19,INK,true));
+        option(a,"Save PCM WAV mix","wav");option(a,"Separate mic + internal WAV","dual");option(a,"Live L/R peaks","meter");option(a,"Soft limiter","limiter");option(a,"Mic noise suppression","noise");
+        row(a,"MP4 audio offset",pro.n("sync")+" ms",()->numberOption("Audio offset in ms (−500 to 500)","sync",-500,500));
+        a.addView(text("48 kHz PCM files save in Music / Single S Capture. Dual requires both sources. Negative offset trims the start, positive delays the mix. Mic processing varies by device.",13,MUTED,false));add(body,a,-2);gap(body,14);
+        LinearLayout v=card();v.addView(text("Live controls",19,INK,true));
+        row(v,"Replay window",pro.on("replay")?pro.n("replay")+" s":"Off",()->pickPro("Replay after stop","replay",new String[]{"Off","15 seconds","30 seconds","60 seconds"},0,15,30,60));
+        option(v,"Shake to mark","shake");
+        row(v,"Zoom focus",pro.on("zoom")?"2×":"Off",()->pickPro("2× zoom position","zoom",new String[]{"Off","Top left","Top","Top right","Left","Center","Right","Bottom left","Bottom","Bottom right"},0,1,2,3,4,5,6,7,8,9));
+        row(v,"Facecam",pro.on("face")?pro.n("face")+" dp":"Off",()->pickPro("Front camera size","face",new String[]{"Off","Small","Medium","Large"},0,80,112,148));
+        option(v,"Rounded square facecam","square");
+        row(v,"Live drawing",pro.on("draw")?"Enabled":"Off",()->pickPro("Pen, circles and arrows","draw",new String[]{"Off","Enable floating pencil"},0,1));
+        row(v,"Stop after",pro.on("seconds")?pro.n("seconds")+" s":"Use preset",()->numberOption("Duration in seconds (0 disables)","seconds",0,86400));
+        v.addView(text("Use Replay in the recording notification. Clips save after stop, starting at an earlier keyframe. Drag facecam to move it. Drawing and facecam require full-screen sharing and overlay permission.",13,MUTED,false));add(body,v,-2);gap(body,14);
+        LinearLayout g=card();g.addView(text("Performance & privacy",19,INK,true));
+        option(g,"Thermal bitrate adjustment","thermal");option(g,"Ghost • hide floating controls","ghost");option(g,"Rescue checkpoints","rescue");
+        row(g,"Blur area",new String[]{"Off","Top 20%","Bottom 20%","Center","Custom"}[pro.n("mask")],()->pickPro("Blur in recorded video","mask",new String[]{"Off","Top 20%","Bottom 20%","Center"},0,1,2,3));
+        row(g,"Custom blur rectangle","Set area",this::region);
+        g.addView(text("Blur stays in the selected area. Test before recording private content. Ghost uses notification controls. Rescue keeps additional MP4 segments until a successful save and can double video storage.",13,MUTED,false));
+        row(g,"Recover segments",Backups.list(this).length+" found",()->{if(Backups.list(this).length==0)toast("No completed rescue segments");else runEdit("Restoring clips…",()->Backups.restore(this));});add(body,g,-2);gap(body,14);
+        LinearLayout d=card();d.addView(text("Personalize",19,INK,true));
+        row(d,"Accent color","Choose",()->pickPro("Accent","accent",new String[]{"Theme default","Coral","Mint","Cobalt","Violet","Gold","Rose"},0,0xffff7784,0xff62e6bd,0xff65adff,0xffb894ff,0xfff6c466,0xffff92cc));
+        row(d,"Custom HEX","Enter",this::accentHex);
+        row(d,"Wallpaper","Pick image",()->imagePick(81));
+        row(d,"Wallpaper blur",pro.on("wall")?"On":"Off",()->pickPro("Wallpaper","wall",new String[]{"Off","Sharp","Soft","Heavy"},0,1,12,32));
+        row(d,"Floating style","Choose",()->pickPro("Controls","bubble",new String[]{"Pill","Blue square","Minimal"},0,1,2));
+        row(d,"Watermark logo","Pick image",()->imagePick(82));
+        row(d,"Logo opacity",pro.n("logo")+"%",()->pickPro("Bottom right logo","logo",new String[]{"Off","25%","50%","75%","100%"},0,25,50,75,100));
+        option(d,"Animate record control","pulse");add(body,d,-2);
+    }
+    private void accentHex(){
+        EditText field=new EditText(dialogContext());field.setHint("#9D87FF");new AlertDialog.Builder(dialogContext()).setTitle("Accent color").setView(field).setPositiveButton("Apply",(d,i)->{try{String hex=field.getText().toString().trim();if(!hex.matches("#[a-fA-F0-9]{6}"))throw new Exception();pro.put("accent",Color.parseColor(hex));applyPalette(theme);render();}catch(Exception e){toast("Use #RRGGBB");}}).setNegativeButton("Cancel",null).show();
+    }
+    private void numberOption(String title,String key,int min,int max){
+        EditText field=new EditText(dialogContext());field.setInputType(4098);field.setText(String.valueOf(pro.n(key)));
+        new AlertDialog.Builder(dialogContext()).setTitle(title).setView(field).setPositiveButton("Save",(d,i)->{try{int n=Integer.parseInt(field.getText().toString());if(n<min||n>max)throw new Exception();pro.put(key,n);if(key.equals("seconds")){config.limit=0;config.save(this);}render();}catch(Exception e){toast("Use "+min+" to "+max);}}).setNegativeButton("Cancel",null).show();
+    }
     private void studio(){
         heading("Creator studio","Tools for your next edit.");
+        add(body,button("Recording tools",ACCENT,this::openTools),50);gap(body,12);
         LinearLayout feature=card();feature.setBackground(gradient(new int[]{CaptureTheme.blend(PANEL,ACCENT,.18f),PANEL},28,BORDER));
         LinearLayout top=horizontal();StudioIcon icon=new StudioIcon(this,"bookmark",ACCENT);top.addView(icon,new LinearLayout.LayoutParams(dp(28),dp(28)));TextView label=text("Moment timeline",22,INK,true);label.setPadding(dp(10),0,0,0);top.addView(label);feature.addView(top);gap(feature,12);
         feature.addView(text("Mark important moments from the recording notification or floating controls. Jump to them, name chapters, and export highlight clips later.",14,MUTED,false));gap(feature,17);
         add(feature,button("Open timeline",ACCENT,()->pickClip("Choose recording",this::moments)),48);add(body,feature,-2);gap(body,14);
         LinearLayout tools=horizontal();quick(tools,"video","Quality inspector","Analyze file",()->pickClip("Analyze recording",this::inspect));quick(tools,"library","Storyboard","6-frame PNG",()->pickClip("Create storyboard",c->runEdit("Creating storyboard…",()->MediaTools.storyboard(this,c.uri,c.ms))));add(body,tools,-2);gap(body,12);
-        LinearLayout workflow=card();workflow.addView(text("Workflow",19,INK,true));row(workflow,"Profile vault",StudioStore.names(this).length+" saved",this::profiles);row(workflow,"Creator notes","Edit notes",()->pickClip("Choose recording",this::notes));row(workflow,"Extract audio","M4A",()->pickClip("Choose recording",c->runEdit("Extracting audio…",()->MediaTools.exportAudio(this,c.uri))));row(workflow,"Lossless clip","Trim copy",()->pickClip("Choose recording",this::trim));add(body,workflow,-2);gap(body,14);
+        LinearLayout workflow=card();workflow.addView(text("Workflow",19,INK,true));row(workflow,"Profile vault",StudioStore.names(this).length+" saved",this::profiles);row(workflow,"Creator notes","Edit notes",()->pickClip("Choose recording",this::notes));row(workflow,"Extract audio","M4A",()->pickClip("Choose recording",c->runEdit("Extracting audio…",()->MediaTools.exportAudio(this,c.uri))));row(workflow,"Smart silence cut","Save copy",()->pickClip("Remove quiet sections",c->runEdit("Analyzing audio…",()->SilenceCut.export(this,c.uri,c.ms*1000))));row(workflow,"Lossless clip","Trim copy",()->pickClip("Choose recording",this::trim));add(body,workflow,-2);gap(body,14);
         LinearLayout design=card();design.addView(text("Make it yours",19,INK,true));row(design,"Theme collection",CaptureTheme.ALL.length+" themes",this::themes);add(body,design,-2);
     }
     private void pickClip(String title,java.util.function.Consumer<Clip> action){
