@@ -45,7 +45,7 @@ final class SilenceCut {
    for(long[] part:parts)kept+=part[1]-part[0];
    if(parts.isEmpty()||kept>=duration-250000)throw new IllegalStateException("No removable quiet stretch at a video keyframe.");
    ContentValues v=new ContentValues();v.put("_display_name","SilenceCut_"+System.currentTimeMillis()+".mp4");v.put("relative_path","Movies/Single S Capture");v.put("mime_type","video/mp4");v.put("is_pending",1);
-   out=c.getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,v);fd=c.getContentResolver().openFileDescriptor(out,"rw");mux=new MediaMuxer(fd.getFileDescriptor(),0);
+   out=c.getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,v);fd=c.getContentResolver().openFileDescriptor(out,"rw");mux=new MediaMuxer(fd.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
    MediaFormat vf=ex.getTrackFormat(video);if(vf.containsKey("rotation-degrees"))mux.setOrientationHint(vf.getInteger("rotation-degrees"));
    for(int i=0;i<ids.length;i++){MediaFormat f=ex.getTrackFormat(i);if(i==video||f.getString("mime").startsWith("audio/")){ids[i]=mux.addTrack(f);if(i!=video)ex.selectTrack(i);}}
    mux.start();ByteBuffer data=ByteBuffer.allocateDirect(8*1024*1024);MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();long offset=0;
@@ -53,7 +53,7 @@ final class SilenceCut {
     ex.seekTo(part[0],MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
     while(ex.getSampleTime()>=0&&ex.getSampleTime()<part[1]){
      long t=ex.getSampleTime();
-     if(t>=part[0]){data.clear();int n=ex.readSampleData(data,0);if(n<0)break;info.set(0,n,offset+t-part[0],ex.getSampleFlags()&1);mux.writeSampleData(ids[ex.getSampleTrackIndex()],data,info);}
+     if(t>=part[0]){data.clear();int n=ex.readSampleData(data,0);if(n<0)break;info.set(0,n,offset+t-part[0],(ex.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_SYNC)!=0?MediaCodec.BUFFER_FLAG_KEY_FRAME:0);mux.writeSampleData(ids[ex.getSampleTrackIndex()],data,info);}
      if(!ex.advance())break;
     }
     offset+=part[1]-part[0];

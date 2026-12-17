@@ -24,7 +24,7 @@ import android.widget.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private CaptureTheme theme;private Pro pro;private int contrast;
+    private CaptureTheme theme;private Pro pro;private ScrollView currentScroll;private int shownPage=-1;private int contrast;
     private int BG,PANEL,BORDER,INK,MUTED,ACCENT,SOFT,GREEN;
     private TextView markMoment;
     private boolean favoritesOnly;
@@ -68,6 +68,7 @@ public class MainActivity extends Activity {
     private void applyPalette(CaptureTheme value){
         theme=value;BG=value.bg;PANEL=value.panel;BORDER=value.border;INK=value.ink;MUTED=value.muted;ACCENT=value.accent;SOFT=value.soft;GREEN=value.positive;
         if(pro.on("accent"))ACCENT=pro.n("accent");
+        for(int j=0;j<12;j++){float a=Color.luminance(ACCENT),b=Color.luminance(PANEL);if((Math.max(a,b)+.05f)/(Math.min(a,b)+.05f)>=4.5)break;ACCENT=CaptureTheme.blend(ACCENT,INK,.15f);}
         contrast=Color.luminance(ACCENT)>.18f?Color.BLACK:Color.WHITE;
         if(value.name.equals("Liquid Glass")){PANEL=0xe51a2438;SOFT=0xdd283855;}
     }
@@ -134,7 +135,8 @@ public class MainActivity extends Activity {
         gap(brand,4);brand.addView(text("SINGLE S MUSIC",10,MUTED,true));header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout local=horizontal();local.setPadding(dp(12),dp(12),dp(12),dp(12));local.setMinimumHeight(dp(44));local.setBackground(rounded(SOFT,20,0));local.setOnClickListener(v->themes());local.setContentDescription("Change theme");
         StudioIcon shield=new StudioIcon(this,"palette",ACCENT);local.addView(shield,new LinearLayout.LayoutParams(dp(17),dp(17)));TextView device=text(theme.name,11,ACCENT,true);device.setPadding(dp(5),0,0,0);local.addView(device);header.addView(local);add(root,header,-2);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);
+        int oldY=page==4&&shownPage==4&&currentScroll!=null?currentScroll.getScrollY():0;
+        ScrollView scroll=new ScrollView(this);currentScroll=scroll;shownPage=page;if(oldY>0)scroll.post(()->scroll.scrollTo(0,oldY));scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);
         body=vertical();body.setPadding(dp(19),dp(7),dp(19),dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         timer=null;state=null;record=null;pause=null;actualProfile=null;orbit=null;markMoment=null;
         if(page==0)home();else if(page==1)library();else if(page==2)studio();else if(page==4)advanced();else settings();
@@ -209,7 +211,7 @@ public class MainActivity extends Activity {
         row(a,"Countdown",config.countdown==0?"Off":config.countdown+" seconds",this::seconds);
         row(a,"Auto-stop",pro.on("seconds")?pro.n("seconds")+" sec":config.limit==0?"Off":config.limit+" min",()->chooseInts("Auto-stop",new String[]{"Off","5 minutes","10 minutes","30 minutes","60 minutes"},new int[]{0,5,10,30,60},config.limit,n->{config.limit=n;pro.put("seconds",0);}));
         toggle(a,"Stop when screen locks",config.stopOnLock,x->config.stopOnLock=x);
-        toggle(a,"Floating controls",config.floating,x->{config.floating=x;if(x&&!Settings.canDrawOverlays(this))startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));});
+        toggle(a,"Floating controls",config.floating,x->{config.floating=x;if(x)pro.put("ghost",0);if(x&&!Settings.canDrawOverlays(this))startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));});
         gap(a,6);a.addView(text("Floating controls may be visible in full-screen recordings. Add the Capture tile from your phone's Quick Settings editor.",12,MUTED,false));add(body,a,-2);gap(body,14);
         LinearLayout p=card();p.addView(text("Privacy & storage",18,INK,true));gap(p,12);p.addView(text("No ads, account, network access or watermark. MP4 files are saved in Movies/Single S Capture. Protected apps can block capture or audio.",14,MUTED,false));add(body,p,-2);
     }
@@ -229,6 +231,7 @@ public class MainActivity extends Activity {
     private void begin(){
         if(CaptureService.active||launching)return;launching=true;
         config=Config.read(this);
+        if(pro.on("dual")&&config.audio!=Config.BOTH){launching=false;toast("Select Internal + microphone or disable separate WAVs.");return;}
         if((pro.on("face")||pro.on("draw")||pro.on("zoom"))&&!Settings.canDrawOverlays(this)){launching=false;toast("Allow display over other apps for live tools");startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;}
         if(pro.on("logo")&&!new java.io.File(getFilesDir(),"logo.png").exists()){launching=false;toast("Choose a watermark logo first.");return;}
         ArrayList<String> permissions=new ArrayList<>();
@@ -334,7 +337,7 @@ public class MainActivity extends Activity {
             applyPalette(CaptureTheme.selected(this));
         });
     }
-    private void option(LinearLayout panel,String name,String key){toggle(panel,name,pro.on(key),x->{pro.put(key,x?1:0);if(key.equals("dual")&&x){config.audio=Config.BOTH;toast("Internal + microphone selected");}if(key.equals("ghost")&&x)config.floating=false;});}
+    private void option(LinearLayout panel,String name,String key){toggle(panel,name,pro.on(key),x->{pro.put(key,x?1:0);if(key.equals("dual")&&x){config.audio=Config.BOTH;toast("Internal + microphone selected");}if(key.equals("ghost")&&x){config.floating=false;pro.put("draw",0);pro.put("zoom",0);toast("Ghost mode turns off zoom and drawing controls");handler.post(this::render);}});}
     private void imagePick(int code){if(CaptureService.active)return;startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),code);}
     private void region(){
         LinearLayout l=vertical();EditText[] e=new EditText[4];int[] def={10,10,90,30};String[] keys={"x","y","r","b"};

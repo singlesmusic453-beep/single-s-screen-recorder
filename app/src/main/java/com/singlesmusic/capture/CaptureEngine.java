@@ -26,6 +26,7 @@ final class CaptureEngine implements Runnable {
     private Backups backups;
     private int bitrate;
     private boolean throttled;
+    boolean backlog(){return (micSource!=null&&micSource.queue.size()>24)||(internalSource!=null&&internalSource.queue.size()>24);}
     volatile int left,right;
     volatile boolean hot;
     void thermal(boolean high){
@@ -227,7 +228,7 @@ final class CaptureEngine implements Runnable {
                             m=null;i=null;offset=0;
                             if(pro.on("limiter"))SoundTools.limit(chunk);
                             if(mixFile!=null)mixFile.append(chunk);
-                            if(pro.on("meter")){left=SoundTools.peak(chunk,outputChannels,0);right=SoundTools.peak(chunk,outputChannels,1);}
+                            if(pro.on("meter")){left=Math.max(left*95/100,SoundTools.peak(chunk,outputChannels,0));right=Math.max(right*95/100,SoundTools.peak(chunk,outputChannels,1));}
                             delay.apply(chunk);
                             if(skip>0){offset=Math.min(skip,chunk.length);skip-=offset;if(offset==chunk.length){chunk=null;continue;}}
                         }

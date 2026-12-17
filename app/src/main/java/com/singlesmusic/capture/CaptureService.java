@@ -53,7 +53,7 @@ public class CaptureService extends Service {
         if(engine!=null){elapsed=engine.elapsed();paused=engine.paused();}
         if(engine!=null&&ready){
             int thermal=getSystemService(PowerManager.class).getCurrentThermalStatus();
-            engine.thermal(thermal>=PowerManager.THERMAL_STATUS_MODERATE);
+            engine.thermal(thermal>=PowerManager.THERMAL_STATUS_MODERATE||engine.backlog());
             if(pro.on("thermal")&&thermal>=PowerManager.THERMAL_STATUS_CRITICAL)requestStop();
             levels=pro.on("meter")&&config.audio!=0?String.format(Locale.US,"L %d%%   R %d%%",engine.left*100/32768,engine.right*100/32768):"";
             if(engine.hot)levels+="  •  Cooling";

@@ -12,7 +12,7 @@ final class Backups{
   long pts=info.presentationTimeUs;
   if(v&&(info.flags&1)!=0&&(mux==null||pts-base>=10000000)){
    close();base=pts;tmp=new File(c.getFilesDir(),"rescue_"+System.currentTimeMillis()+".part");
-   mux=new MediaMuxer(tmp.getPath(),0);if(rotated)mux.setOrientationHint(90);
+   mux=new MediaMuxer(tmp.getPath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);if(rotated)mux.setOrientationHint(90);
    vt=mux.addTrack(video);if(audio!=null)at=mux.addTrack(audio);mux.start();
   }
   if(mux==null||pts<base)return;
