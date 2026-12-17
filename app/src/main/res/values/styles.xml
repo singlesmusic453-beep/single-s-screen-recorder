@@ -8,4 +8,20 @@
     <item name="android:colorAccent">#FF666A</item>
     <item name="android:windowActionModeOverlay">true</item>
   </style>
+  <style name="ThemeObsidian" parent="AppTheme"><item name="android:colorAccent">#FF747E</item></style>
+  <style name="ThemeMonochrome" parent="AppTheme"><item name="android:colorAccent">#EDEDED</item></style>
+  <style name="ThemeGold" parent="AppTheme"><item name="android:colorAccent">#E8BB65</item></style>
+  <style name="ThemeAurora" parent="AppTheme"><item name="android:colorAccent">#AE9BFF</item></style>
+  <style name="ThemeMidnight" parent="AppTheme"><item name="android:colorAccent">#80BFFF</item></style>
+  <style name="ThemeCrimson" parent="AppTheme"><item name="android:colorAccent">#FF8197</item></style>
+  <style name="ThemeOcean" parent="AppTheme"><item name="android:colorAccent">#69E5C4</item></style>
+  <style name="ThemeIvory" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:windowBackground">#F2F1ED</item>
+    <item name="android:statusBarColor">#F2F1ED</item>
+    <item name="android:navigationBarColor">#F2F1ED</item>
+    <item name="android:colorAccent">#294E8F</item>
+  </style>
 </resources>

@@ -1,7 +1,7 @@
 package com.singlesmusic.capture;
 
 import android.content.*;
-import android.graphics.Bitmap;
+import android.graphics.*;
 import android.media.*;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
@@ -24,6 +24,29 @@ final class MediaTools {
         MediaMetadataRetriever r=new MediaMetadataRetriever();Uri out=null;Bitmap b=null;boolean ok=false;
         try{r.setDataSource(c,input);b=r.getFrameAtTime(us,MediaMetadataRetriever.OPTION_CLOSEST);if(b==null)throw new IllegalStateException("No frame available");out=create(c,true,"Frame_");try(OutputStream o=c.getContentResolver().openOutputStream(out)){ok=o!=null&&b.compress(Bitmap.CompressFormat.PNG,100,o);}if(!ok)throw new IllegalStateException("Could not write PNG");}
         finally{r.release();if(b!=null)b.recycle();if(out!=null)publish(c,out,ok);}
+    }
+    /** Six evenly spaced frames in a shareable, aspect-preserving contact sheet. */
+    static void storyboard(Context c,Uri input,long durationMs)throws Exception{
+        if(durationMs<=0)throw new IllegalArgumentException("Video duration unavailable");
+        MediaMetadataRetriever r=new MediaMetadataRetriever();Uri out=null;Bitmap sheet=null;boolean ok=false;
+        try{
+            r.setDataSource(c,input);
+            int tileW=560,tileH=520,pad=24;sheet=Bitmap.createBitmap(tileW*2+pad*3,tileH*3+pad*4+82,Bitmap.Config.ARGB_8888);
+            Canvas canvas=new Canvas(sheet);canvas.drawColor(0xff101319);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+            p.setColor(0xfff4f4f7);p.setTextSize(34);p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));canvas.drawText("SINGLE S / STORYBOARD",pad,52,p);
+            int found=0;
+            for(int j=0;j<6;j++){
+                long ms=(long)(durationMs*(j+.5)/6.0);int x=pad+(j%2)*(tileW+pad),y=82+pad+(j/2)*(tileH+pad);
+                p.setColor(0xff222832);canvas.drawRoundRect(x,y,x+tileW,y+tileH,16,16,p);
+                Bitmap frame=r.getScaledFrameAtTime(ms*1000L,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,tileW,tileH-48);
+                if(frame!=null){float ratio=Math.min((float)tileW/frame.getWidth(),(float)(tileH-48)/frame.getHeight());float w=frame.getWidth()*ratio,h=frame.getHeight()*ratio;
+                    canvas.drawBitmap(frame,null,new RectF(x+(tileW-w)/2,y+(tileH-48-h)/2,x+(tileW+w)/2,y+(tileH-48+h)/2),p);frame.recycle();found++;}
+                p.setTextSize(24);p.setColor(0xffe8eef9);canvas.drawText("~ "+CaptureService.format(ms),x+16,y+tileH-15,p);
+            }
+            if(found==0)throw new IllegalStateException("Could not decode storyboard frames");
+            out=create(c,true,"Storyboard_");try(OutputStream o=c.getContentResolver().openOutputStream(out)){ok=o!=null&&sheet.compress(Bitmap.CompressFormat.PNG,100,o);}
+            if(!ok)throw new IllegalStateException("Could not write storyboard");
+        }finally{try{r.release();}catch(Exception ignored){}if(sheet!=null)sheet.recycle();if(out!=null)publish(c,out,ok);}
     }
     static void exportAudio(Context c,Uri input)throws Exception{
         MediaExtractor extractor=new MediaExtractor();MediaMuxer mux=null;ParcelFileDescriptor fd=null;Uri out=null;boolean success=false,started=false;

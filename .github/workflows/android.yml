@@ -33,11 +33,15 @@ jobs:
         run: |
           javac -d /tmp/capture-timing-test app/src/main/java/com/singlesmusic/capture/CaptureTiming.java tests/CaptureTimingTest.java
           java -cp /tmp/capture-timing-test com.singlesmusic.capture.CaptureTimingTest
+      - name: Verify inspector sample statistics
+        run: |
+          javac -d /tmp/capture-stats-test app/src/main/java/com/singlesmusic/capture/SampleStats.java tests/SampleStatsTest.java
+          java -cp /tmp/capture-stats-test com.singlesmusic.capture.SampleStatsTest
       - name: Compile debug APK
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Single-S-Capture-v4.0
+          name: Single-S-Capture-v5.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Run Android lint

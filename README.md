@@ -2,6 +2,15 @@
 
 A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. V3.0 adds quality-first native resolution negotiation, optional exact-size capture, transposed GPU encoder path and configurable stereo/mono AAC audio; real-device verification is still required.
 
+## V5.0 Creator Studio
+
+- Eight persistent, app-wide palettes: Obsidian, Monochrome, Royal Gold, Aurora, Midnight, Crimson, Ocean, Ivory, with themed dialogs and recording control.
+- Moment timeline: mark timestamps during recording via notification, floating control or app; rename, seek, manually add/delete, share chapter time list, extract screenshots or keyframe-aligned highlight copies.
+- Quality inspector scans saved MP4 sample timing and size without decoding. Reports measured average video sample cadence/bitrate, long timestamp gaps, audio stream format and start timestamp difference. A gap does not necessarily indicate stutter, and track channels do not prove stereo separation.
+- Storyboard creates a six-frame PNG contact sheet in Pictures/Single S Capture; preview frames are approximate keyframes.
+- Profile vault saves and restores complete recorder settings, creator notes, favorites, and library sorting. Metadata remains app-local (not embedded in MP4).
+- The V4 recording/audio pipeline is unchanged; actual theme layout, export behavior and notification markers need device testing.
+
 ## V4.0 smooth capture update
 
 - Hardware-only video negotiation; no software encoder fallback. Native smooth defaults to 30 FPS / 16 Mbps; higher quality presets and manual controls remain available.

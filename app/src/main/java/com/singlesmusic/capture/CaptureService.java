@@ -23,9 +23,11 @@ import java.util.Date;
 import java.util.Locale;
 
 public class CaptureService extends Service {
-    static final String START="capture.start",STOP="capture.stop",PAUSE="capture.pause",CHANGED="capture.changed";
+    static final String START="capture.start",STOP="capture.stop",PAUSE="capture.pause",MARK="capture.mark",CHANGED="capture.changed";
     static volatile boolean active,ready,paused;
     static volatile long elapsed;
+    static volatile int markerCount;
+    private final java.util.ArrayList<StudioStore.Marker> markers=new java.util.ArrayList<>();
     static volatile String status="Ready to record";
     static volatile String activeProfile="";
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -62,10 +64,11 @@ public class CaptureService extends Service {
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i==null){stopSelf();return START_NOT_STICKY;}
         String action=i.getAction();
+        if(MARK.equals(action)){mark();return START_NOT_STICKY;}
         if(STOP.equals(action)){requestStop();return START_NOT_STICKY;}
         if(PAUSE.equals(action)){if(engine!=null&&ready&&!finishing){engine.toggle();paused=engine.paused();broadcast();}return START_NOT_STICKY;}
         if(!START.equals(action)||active)return START_NOT_STICKY;
-        config=Config.read(this);active=true;ready=false;paused=false;elapsed=0;finishing=false;status="Optimizing video encoder…";activeProfile="";
+        config=Config.read(this);active=true;ready=false;paused=false;elapsed=0;finishing=false;status="Optimizing video encoder…";activeProfile="";markers.clear();markerCount=0;
         try{
             int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             if(Build.VERSION.SDK_INT>=30&&config.microphone())type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
@@ -99,6 +102,13 @@ public class CaptureService extends Service {
         }catch(Exception e){finish(false,e.getMessage());}
         return START_NOT_STICKY;
     }
+    private void mark(){
+        if(!active||!ready||paused||finishing||engine==null)return;
+        long ms=engine.elapsed();
+        if(markers.size()>=250||(markers.size()>0&&ms-markers.get(markers.size()-1).ms<350))return;
+        markers.add(new StudioStore.Marker(ms,"Moment "+(markers.size()+1)));markerCount=markers.size();
+        Toast.makeText(this,"Moment marked • "+format(ms),Toast.LENGTH_SHORT).show();broadcast();
+    }
     private void requestStop(){
         if(!active||finishing)return;
         finishing=true;status="Saving recording…";removeBubble();broadcast();
@@ -108,7 +118,7 @@ public class CaptureService extends Service {
         if(!active)return;
         main.removeCallbacks(tick);removeBubble();finishing=true;
         if(output!=null){
-            try{if(saved){ContentValues v=new ContentValues();v.put(MediaStore.Video.Media.IS_PENDING,0);getContentResolver().update(output,v,null,null);}else getContentResolver().delete(output,null,null);}
+            try{if(saved){ContentValues v=new ContentValues();v.put(MediaStore.Video.Media.IS_PENDING,0);getContentResolver().update(output,v,null,null);if(!markers.isEmpty())StudioStore.saveMarkers(this,output,markers);}else getContentResolver().delete(output,null,null);}
             catch(Exception e){saved=false;error=e.getMessage();}
         }
         if(projection!=null){try{projection.stop();}catch(Exception ignored){}projection=null;}
@@ -129,6 +139,7 @@ public class CaptureService extends Service {
         PendingIntent pi=PendingIntent.getActivity(this,11,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b=new Notification.Builder(this,"capture").setSmallIcon(R.drawable.ic_capture).setContentTitle(finishing?"Saving capture…":paused?"Capture paused":"Single S Capture").setContentText(format(elapsed)+"  •  "+(ready&&!finishing?activeProfile:status)).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).setVisibility(Notification.VISIBILITY_PUBLIC);
         if(ready&&!finishing)b.addAction(new Notification.Action.Builder(null,paused?"Resume":"Pause",action(PAUSE,1)).build());
+        if(ready&&!finishing&&!paused)b.addAction(new Notification.Action.Builder(null,"Mark moment",action(MARK,3)).build());
         b.addAction(new Notification.Action.Builder(null,"Stop & save",action(STOP,2)).build());
         return b.build();
     }
@@ -141,7 +152,7 @@ public class CaptureService extends Service {
             GradientDrawable bg=new GradientDrawable();bg.setColor(Color.rgb(27,27,34));bg.setCornerRadius(dp(28));bg.setStroke(dp(1),0xFF45454C);bubble.setBackground(bg);
             timer=new TextView(this);timer.setTextColor(Color.WHITE);timer.setTextSize(13);timer.setPadding(dp(4),0,dp(8),0);timer.setText(format(elapsed));bubble.addView(timer);
             pauseButton=overlayButton("Ⅱ",()->{if(engine!=null){engine.toggle();paused=engine.paused();pauseButton.setText(paused?"▶":"Ⅱ");broadcast();}});
-            bubble.addView(pauseButton);bubble.addView(overlayButton("■",this::requestStop));
+            bubble.addView(pauseButton);TextView mark=overlayButton("◇",this::mark);mark.setContentDescription("Mark moment");bubble.addView(mark);bubble.addView(overlayButton("■",this::requestStop));
             bubbleParams=new WindowManager.LayoutParams(-2,dp(48),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT);
             bubbleParams.gravity=Gravity.TOP|Gravity.START;bubbleParams.x=dp(12);bubbleParams.y=dp(100);
             timer.setOnTouchListener(new View.OnTouchListener(){float x,y;int ox,oy;public boolean onTouch(View v,android.view.MotionEvent e){
