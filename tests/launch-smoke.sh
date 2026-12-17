@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 pkg=com.singlesmusic.capture
+trap 'cat /tmp/capture-ui.xml 2>/dev/null || true; adb logcat -d -s SingleSCapture:E AndroidRuntime:E | tail -80' ERR
+set -E
+adb shell settings put secure show_ime_with_hard_keyboard 0
+adb shell settings put system screen_off_timeout 600000
+adb shell input keyevent 82
+sleep 3
 apk=${1:-app/build/outputs/apk/debug/app-debug.apk}
 adb install -r "$apk"
 adb shell input keyevent KEYCODE_WAKEUP
@@ -9,10 +15,14 @@ adb logcat -b crash -c
 launch() {
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$pkg/.MainActivity"
-  sleep 3
-  adb shell pidof "$pkg"
-  adb shell uiautomator dump /sdcard/capture-ui.xml >/dev/null
-  adb shell cat /sdcard/capture-ui.xml > /tmp/capture-ui.xml
+  for attempt in 1 2 3 4; do
+    sleep 3
+    adb shell pidof "$pkg"
+    adb shell uiautomator dump /sdcard/capture-ui.xml >/dev/null || continue
+    adb shell cat /sdcard/capture-ui.xml > /tmp/capture-ui.xml
+    if grep -q "Screen recorder" /tmp/capture-ui.xml && grep -q "Start recording" /tmp/capture-ui.xml; then break; fi
+    adb shell wm dismiss-keyguard
+  done
   grep -q 'Screen recorder' /tmp/capture-ui.xml
   grep -q 'Start recording' /tmp/capture-ui.xml
   if grep -q 'Recovery mode' /tmp/capture-ui.xml; then
@@ -34,6 +44,7 @@ adb push /tmp/studio.xml /data/local/tmp/capture-studio.xml
 adb shell run-as "$pkg" mkdir -p shared_prefs
 adb shell run-as "$pkg" cp /data/local/tmp/capture-studio.xml shared_prefs/studio.xml
 launch
+adb shell run-as "$pkg" cat shared_prefs/studio.xml | grep -q 'value="7"'
 grep -q 'Ivory' /tmp/capture-ui.xml
 echo 'Saved theme launch passed'
 tap_text() {
