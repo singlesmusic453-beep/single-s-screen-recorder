@@ -21,7 +21,10 @@ final class CaptureTheme {
         new CaptureTheme("Ivory","Porcelain · ink",0xfff2f1ed,0xffffffff,0xffe7e6e1,0xffd2d2cb,0xff191b22,0xff59616c,0xff294e8f,0xff12674b,true,R.style.ThemeIvory)
     };
     static CaptureTheme selected(Context c){return ALL[index(c)];}
-    static int index(Context c){return Math.max(0,Math.min(ALL.length-1,c.getSharedPreferences("studio",0).getInt("theme",0)));}
+    static int index(Context c){
+        try{return Math.max(0,Math.min(ALL.length-1,c.getSharedPreferences("studio",0).getInt("theme",0)));}
+        catch(ClassCastException e){return 0;}
+    }
     static void select(Context c,int i){c.getSharedPreferences("studio",0).edit().putInt("theme",i).apply();}
     static int blend(int a,int b,float amount){return Color.rgb(Math.round(Color.red(a)*(1-amount)+Color.red(b)*amount),Math.round(Color.green(a)*(1-amount)+Color.green(b)*amount),Math.round(Color.blue(a)*(1-amount)+Color.blue(b)*amount));}
 }

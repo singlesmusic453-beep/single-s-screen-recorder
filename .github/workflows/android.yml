@@ -41,7 +41,7 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Single-S-Capture-v5.0
+          name: Single-S-Capture-v5.1
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Run Android lint
@@ -49,3 +49,37 @@ jobs:
       - name: Print lint errors if checks fail
         if: failure()
         run: find app/build -name lint-results-debug.txt -print -exec cat '{}' +
+  launch-smoke:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Single-S-Capture-v5.1
+          path: smoke-apk
+      - name: Check emulator hardware support
+        id: kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::KVM unavailable; launch smoke test cannot run on this runner."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Android 15 fresh and saved-theme launch
+        if: steps.kvm.outputs.available == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          emulator-boot-timeout: 420
+          script: bash tests/launch-smoke.sh smoke-apk/app-debug.apk

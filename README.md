@@ -2,6 +2,12 @@
 
 A native, offline screen recorder by Single S Music. Android 10+ (API 29), targeting Android 15 (API 35). No network permission, ads, sign-in, watermark, or subscription. V3.0 adds quality-first native resolution negotiation, optional exact-size capture, transposed GPU encoder path and configurable stereo/mono AAC audio; real-device verification is still required.
 
+## V5.1 compatibility hotfix
+
+- Restore framework Activity construction ordering and manifest theme; apply color palettes without recreating the activity, and defer system-bar appearance until the window attaches.
+- Validate stored settings with safe defaults for unexpected types/ranges. A recovery screen is available after interrupted startup or synchronous layout exceptions, with retry/default palette, recording control, and a copyable local report. Recording files are not deleted.
+- Prevent zero-size custom gradient drawing, and add an Android 15 emulator smoke job (fresh installation and persisted Ivory theme where KVM is available). Device-specific Vivo launch confirmation is still required.
+
 ## V5.0 Creator Studio
 
 - Eight persistent, app-wide palettes: Obsidian, Monochrome, Royal Gold, Aurora, Midnight, Crimson, Ocean, Ivory, with themed dialogs and recording control.

@@ -11,18 +11,24 @@ final class Config {
     int channels=2,audioKbps=320;
     boolean strict=false,qualityBoost=false;
     boolean hevc=false, floating=false, stopOnLock=true;
+    private static int integer(SharedPreferences p,String key,int fallback,int min,int max){
+        try{int value=p.getInt(key,fallback);return value<min||value>max?fallback:value;}
+        catch(ClassCastException e){return fallback;}
+    }
+    private static boolean flag(SharedPreferences p,String key,boolean fallback){
+        try{return p.getBoolean(key,fallback);}catch(ClassCastException e){return fallback;}
+    }
     static Config read(Context c) {
         SharedPreferences p=c.getSharedPreferences("capture",0);
         Config x=new Config();
-        x.resolution=p.getInt("resolution",0); x.fps=p.getInt("fps",30); x.mbps=p.getInt("mbps",16);
-        x.channels=p.getInt("channels",2)==1?1:2; x.audioKbps=p.getInt("audioKbps",320);
-        x.strict=p.getBoolean("strict",false);x.qualityBoost=p.getBoolean("qualityBoost",false);
-        boolean migrate=!p.getBoolean("quality_v3",false);
-        x.audio=p.getInt("audio",INTERNAL); x.countdown=p.getInt("countdown",3); x.orientation=p.getInt("orientation",0);
-        x.limit=p.getInt("limit",0); x.hevc=p.getBoolean("hevc",false); x.floating=p.getBoolean("floating",false); x.stopOnLock=p.getBoolean("stopOnLock",true);
+        x.resolution=integer(p,"resolution",0,0,2160); x.fps=integer(p,"fps",30,15,120); x.mbps=integer(p,"mbps",16,1,100);
+        x.channels=integer(p,"channels",2,1,2); x.audioKbps=integer(p,"audioKbps",320,64,320);
+        x.strict=flag(p,"strict",false);x.qualityBoost=flag(p,"qualityBoost",false);
+        boolean migrate=!flag(p,"quality_v3",false);
+        x.audio=integer(p,"audio",INTERNAL,0,3); x.countdown=integer(p,"countdown",3,0,60); x.orientation=integer(p,"orientation",0,0,2);
+        x.limit=integer(p,"limit",0,0,1440); x.hevc=flag(p,"hevc",false); x.floating=flag(p,"floating",false); x.stopOnLock=flag(p,"stopOnLock",true);
         if(migrate){x.resolution=0;x.fps=30;x.mbps=16;x.channels=2;x.audioKbps=320;x.qualityBoost=false;}
-        if(!p.getBoolean("smooth_v4",false)){
-            // Replace V3's standard native profile, but preserve deliberate custom/highest settings.
+        if(!flag(p,"smooth_v4",false)){
             if(x.resolution==0&&x.fps==30&&x.mbps==32&&!x.strict&&x.qualityBoost){x.mbps=16;x.qualityBoost=false;}
             x.save(c);
         }

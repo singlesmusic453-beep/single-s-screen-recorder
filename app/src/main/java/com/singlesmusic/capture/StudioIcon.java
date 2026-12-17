@@ -53,7 +53,7 @@ final class StudioIcon extends View {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);boolean recording,paused;final int accent,soft,onAccent;
         RecordOrbit(Context context,int accent,int soft,int onAccent){super(context);this.accent=accent;this.soft=soft;this.onAccent=onAccent;setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
         void state(boolean rec,boolean pause){if(rec!=recording||pause!=paused){recording=rec;paused=pause;invalidate();}}
-        @Override protected void onDraw(Canvas c){float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*.93f;
+        @Override protected void onDraw(Canvas c){float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*.93f;if(r<=0)return;
             p.setShader(new RadialGradient(cx,cy,r,new int[]{(accent&0xffffff)|0x33000000,(accent&0xffffff)|0x11000000,accent&0xffffff},null,Shader.TileMode.CLAMP));
             p.setStyle(Paint.Style.FILL);c.drawCircle(cx,cy,r,p);p.setShader(null);
             p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(r*.018f);p.setColor(soft);c.drawCircle(cx,cy,r*.84f,p);

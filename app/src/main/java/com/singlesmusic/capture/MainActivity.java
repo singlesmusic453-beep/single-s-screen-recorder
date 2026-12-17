@@ -37,25 +37,70 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.ExecutorService imageWorker=java.util.concurrent.Executors.newFixedThreadPool(2);
     private final LruCache<String,Bitmap> thumbs=new LruCache<>(40);
     private int page=0;
-    private boolean launching;
+    private boolean launching,recoveryMode,initializing;
+    private String launchError="";
     private Intent captureConsent;
     private AlertDialog countdownDialog;
     // Session state is process-local, so no externally reachable broadcast is needed.
     private final Runnable statusRefresh=new Runnable(){public void run(){refreshState();handler.postDelayed(this,500);}};
     @Override public void onCreate(Bundle b){
-        theme=CaptureTheme.selected(this);setTheme(theme.style);super.onCreate(b);
-        BG=theme.bg;PANEL=theme.panel;BORDER=theme.border;INK=theme.ink;MUTED=theme.muted;ACCENT=theme.accent;SOFT=theme.soft;GREEN=theme.positive;
-        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){int flags=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;c.setSystemBarsAppearance(theme.light?flags:0,flags);}}
-        config=Config.read(this);
-        page=b!=null?b.getInt("page",0):getIntent().getBooleanExtra("library",false)?1:0;render();
-        if(b==null&&getIntent().getBooleanExtra("quickRecord",false))handler.postDelayed(this::begin,350);
+        // Keep the framework's manifest theme and Activity startup path identical to V4.
+        // Theme selection and vendor-specific system UI work happen only after super.onCreate.
+        super.onCreate(b);
+        initializing=true;
+        android.content.SharedPreferences startup=getSharedPreferences("startup_health",0);
+        boolean interrupted=startup.getBoolean("pending",false);
+        if(interrupted){launchError=startup.getString("last_error","Previous startup did not finish.");recoveryMode=true;}
+        startup.edit().putBoolean("pending",true).commit();
+        applyPalette(recoveryMode?CaptureTheme.ALL[0]:CaptureTheme.selected(this));
+        try{
+            config=Config.read(this);
+            page=b!=null?Math.max(0,Math.min(3,b.getInt("page",0))):getIntent().getBooleanExtra("library",false)?1:0;
+            if(recoveryMode){showRecovery(launchError);}else render();
+        }catch(RuntimeException ex){
+            recover(ex);
+        }
+        initializing=false;
+        // Wait until after the first layout. No InsetsController call before a view is attached.
+        handler.postDelayed(()->{if(!isFinishing()&&!isDestroyed()){startup.edit().putBoolean("pending",false).apply();applySystemBars();}},1200);
+        if(!recoveryMode&&b==null&&getIntent().getBooleanExtra("quickRecord",false))handler.postDelayed(this::begin,350);
     }
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(i.getBooleanExtra("library",false)){page=1;render();}else if(i.getBooleanExtra("quickRecord",false)){page=0;render();begin();}}
-    @Override protected void onResume(){super.onResume();if(config!=null){config=Config.read(this);render();}handler.removeCallbacks(statusRefresh);handler.post(statusRefresh);}
+    private void applyPalette(CaptureTheme value){
+        theme=value;BG=value.bg;PANEL=value.panel;BORDER=value.border;INK=value.ink;MUTED=value.muted;ACCENT=value.accent;SOFT=value.soft;GREEN=value.positive;
+    }
+    private void applySystemBars(){
+        try{
+            getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+            View decor=getWindow().getDecorView();
+            if(Build.VERSION.SDK_INT>=30&&decor.isAttachedToWindow()){
+                WindowInsetsController controller=decor.getWindowInsetsController();
+                if(controller!=null){int flags=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;controller.setSystemBarsAppearance(theme.light?flags:0,flags);}
+            }else{int flags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;decor.setSystemUiVisibility((decor.getSystemUiVisibility()&~flags)|(theme.light?flags:0));}
+        }catch(RuntimeException vendorException){android.util.Log.w("SingleSCapture","System bar appearance unavailable",vendorException);}
+    }
+    private void recover(RuntimeException ex){
+        launchError=ex.getClass().getSimpleName()+": "+String.valueOf(ex.getMessage());
+        android.util.Log.e("SingleSCapture","Activity layout error",ex);
+        getSharedPreferences("startup_health",0).edit().putString("last_error",launchError).apply();
+        recoveryMode=true;applyPalette(CaptureTheme.ALL[0]);if(config==null)config=new Config();
+        showRecovery(launchError);
+    }
+    private void showRecovery(String reason){
+        // No custom drawables, theme widgets or full Studio initialization in recovery.
+        timer=null;state=null;record=null;pause=null;actualProfile=null;orbit=null;markMoment=null;
+        LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);layout.setGravity(Gravity.CENTER);layout.setPadding(dp(24),dp(40),dp(24),dp(24));layout.setBackgroundColor(0xff0c0d12);
+        TextView title=new TextView(this);title.setText("Single S Capture");title.setTextSize(27);title.setTextColor(Color.WHITE);layout.addView(title);
+        TextView message=new TextView(this);message.setText("Recovery mode\nYour recordings and recording settings are retained. Retry the normal interface with the default theme.");message.setTextColor(0xffcccccc);message.setTextSize(15);message.setPadding(0,dp(18),0,dp(18));layout.addView(message);
+        Button retry=new Button(this);retry.setText("Retry normal interface");retry.setOnClickListener(v->{CaptureTheme.select(this,0);recoveryMode=false;applyPalette(CaptureTheme.ALL[0]);try{config=Config.read(this);page=0;render();if(recoveryMode)return;applySystemBars();getSharedPreferences("startup_health",0).edit().remove("last_error").putBoolean("pending",false).apply();}catch(RuntimeException ex){recover(ex);}});layout.addView(retry,new LinearLayout.LayoutParams(-1,-2));
+        Button start=new Button(this);start.setText("Start / stop recording");start.setOnClickListener(v->{if(CaptureService.active)send(CaptureService.STOP);else begin();});layout.addView(start,new LinearLayout.LayoutParams(-1,-2));
+        Button copy=new Button(this);copy.setText("Copy error report");copy.setOnClickListener(v->{android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("Single S launch report","Capture 5.1 • Android "+Build.VERSION.SDK_INT+" • "+reason));Toast.makeText(this,"Error report copied",Toast.LENGTH_SHORT).show();});layout.addView(copy,new LinearLayout.LayoutParams(-1,-2));setContentView(layout);
+    }
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(recoveryMode)return;if(i.getBooleanExtra("library",false)){page=1;render();}else if(i.getBooleanExtra("quickRecord",false)){page=0;render();begin();}}
+    @Override protected void onResume(){super.onResume();if(!recoveryMode&&config!=null&&!initializing){try{config=Config.read(this);if(page==1)render();else refreshState();}catch(RuntimeException ex){recover(ex);}}handler.removeCallbacks(statusRefresh);handler.post(statusRefresh);}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putInt("page",page);}
     @Override protected void onPause(){handler.removeCallbacks(statusRefresh);super.onPause();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(countdownDialog!=null)countdownDialog.dismiss();imageWorker.shutdownNow();super.onDestroy();}
+    private Context dialogContext(){return new ContextThemeWrapper(this,theme.style);}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private GradientDrawable rounded(int color,int radius,int stroke){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));if(stroke!=0)g.setStroke(dp(1),stroke);return g;}
     private RippleDrawable ripple(int color,int radius,int stroke){return new RippleDrawable(ColorStateList.valueOf(theme.light?0x18000000:0x24FFFFFF),rounded(color,radius,stroke),rounded(Color.WHITE,radius,0));}
@@ -68,6 +113,10 @@ public class MainActivity extends Activity {
     private TextView button(String label,int color,Runnable action){TextView t=text(label,15,color==ACCENT?theme.onAccent:INK,true);t.setGravity(Gravity.CENTER);t.setPadding(dp(12),dp(12),dp(12),dp(12));t.setBackground(ripple(color,18,color==PANEL?BORDER:0));t.setOnClickListener(v->action.run());return t;}
     private LinearLayout card(){LinearLayout l=vertical();l.setBackground(rounded(PANEL,24,0));l.setPadding(dp(18),dp(18),dp(18),dp(18));return l;}
     private void render(){
+        if(recoveryMode)return;
+        try{renderContent();}catch(RuntimeException ex){recover(ex);}
+    }
+    private void renderContent(){
         root=vertical();root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);}return insets;});
         if(Build.VERSION.SDK_INT<35)root.setOnApplyWindowInsetsListener(null);
@@ -75,7 +124,7 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
         LinearLayout header=horizontal();header.setPadding(dp(20),dp(12),dp(20),dp(12));
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_brand);header.addView(logo,new LinearLayout.LayoutParams(dp(46),dp(46)));
-        LinearLayout brand=vertical();brand.setPadding(dp(11),0,0,0);TextView brandName=text("Capture",23,INK,true);brandName.setLetterSpacing(-.025f);brand.addView(brandName);
+        LinearLayout brand=vertical();brand.setPadding(dp(11),0,0,0);TextView brandName=text("Capture",23,INK,true);brand.addView(brandName);
         gap(brand,4);brand.addView(text("SINGLE S MUSIC",10,MUTED,true));header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout local=horizontal();local.setPadding(dp(12),dp(12),dp(12),dp(12));local.setMinimumHeight(dp(44));local.setBackground(rounded(SOFT,20,0));local.setOnClickListener(v->themes());local.setContentDescription("Change theme");
         StudioIcon shield=new StudioIcon(this,"palette",ACCENT);local.addView(shield,new LinearLayout.LayoutParams(dp(17),dp(17)));TextView device=text(theme.name,11,ACCENT,true);device.setPadding(dp(5),0,0,0);local.addView(device);header.addView(local);add(root,header,-2);
@@ -89,9 +138,9 @@ public class MainActivity extends Activity {
             LinearLayout iconWrap=vertical();iconWrap.setGravity(Gravity.CENTER);if(j==page)iconWrap.setBackground(rounded(CaptureTheme.blend(PANEL,ACCENT,.16f),18,0));
             StudioIcon icon=new StudioIcon(this,glyphs[j],col);iconWrap.addView(icon,new LinearLayout.LayoutParams(dp(24),dp(24)));item.addView(iconWrap,new LinearLayout.LayoutParams(dp(60),dp(34)));
             gap(item,4);TextView l=text(labels[j],12,col,true);item.addView(l);item.setOnClickListener(w->{if(page!=p){page=p;render();}});item.setContentDescription(labels[j]);nav.addView(item,new LinearLayout.LayoutParams(0,dp(62),1));}
-        add(root,nav,-2);refreshState();
+        add(root,nav,-2);refreshState();root.post(this::applySystemBars);
     }
-    private void heading(String title,String sub){TextView h=text(title,30,INK,true);h.setLetterSpacing(-.035f);body.addView(h);if(!sub.isEmpty()){gap(body,6);body.addView(text(sub,14,MUTED,false));}gap(body,18);}
+    private void heading(String title,String sub){TextView h=text(title,30,INK,true);body.addView(h);if(!sub.isEmpty()){gap(body,6);body.addView(text(sub,14,MUTED,false));}gap(body,18);}
     private void section(String title,String action,Runnable on){LinearLayout line=horizontal();line.addView(text(title,17,INK,true),new LinearLayout.LayoutParams(0,-2,1));if(action!=null){TextView a=text(action,13,ACCENT,true);a.setPadding(dp(8),dp(8),0,dp(8));a.setOnClickListener(v->on.run());line.addView(a);}add(body,line,-2);gap(body,10);}
     private void home(){
         heading("Screen recorder","");
@@ -123,7 +172,7 @@ public class MainActivity extends Activity {
     private void row(LinearLayout l,String a,String b,Runnable r){LinearLayout line=horizontal();line.setMinimumHeight(dp(54));line.setBackground(ripple(Color.TRANSPARENT,12,0));TextView label=text(a,15,INK,true);line.addView(label,new LinearLayout.LayoutParams(0,-2,1));TextView detail=text(b,13,MUTED,false);detail.setGravity(Gravity.END);detail.setMaxWidth(dp(150));detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);line.addView(detail,new LinearLayout.LayoutParams(-2,-2));StudioIcon arrow=new StudioIcon(this,"arrow",MUTED);LinearLayout.LayoutParams arrowParams=new LinearLayout.LayoutParams(dp(16),dp(16));arrowParams.leftMargin=dp(6);line.addView(arrow,arrowParams);line.setOnClickListener(v->r.run());add(l,line,-2);}
     private String audioName(int n){return new String[]{"Silent","Microphone","Internal audio","Internal + mic"}[Math.max(0,Math.min(3,n))];}
     interface Selected{void select(int i);}
-    private void choice(String title,String[] options,int selected,Selected on){if(CaptureService.active){toast("Stop recording before changing settings.");return;}new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(options,selected,(d,n)->{on.select(n);config.save(this);d.dismiss();render();}).setNegativeButton("Cancel",null).show();}
+    private void choice(String title,String[] options,int selected,Selected on){if(CaptureService.active){toast("Stop recording before changing settings.");return;}new AlertDialog.Builder(dialogContext()).setTitle(title).setSingleChoiceItems(options,selected,(d,n)->{on.select(n);config.save(this);d.dismiss();render();}).setNegativeButton("Cancel",null).show();}
     private int index(int[] items,int v){for(int i=0;i<items.length;i++)if(items[i]==v)return i;return -1;}
     private void chooseInts(String title,String[] labels,int[] values,int current,java.util.function.IntConsumer set){choice(title,labels,index(values,current),n->set.accept(values[n]));}
     private void seconds(){chooseInts("Countdown",new String[]{"Off","3 seconds","5 seconds","10 seconds"},new int[]{0,3,5,10},config.countdown,n->config.countdown=n);}
@@ -179,7 +228,7 @@ public class MainActivity extends Activity {
         if(config.audio!=Config.NONE&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){launching=false;toast("Allow microphone/audio access or select Silent audio.");return;}requestCapture();}
     private void countdown(){
         if(config.countdown==0){launchService();return;}
-        countdownDialog=new AlertDialog.Builder(this).setTitle("Get ready").setMessage("Starting in "+config.countdown+"…").setNegativeButton("Cancel",(d,w)->{launching=false;captureConsent=null;}).setOnCancelListener(d->{launching=false;captureConsent=null;}).create();countdownDialog.show();
+        countdownDialog=new AlertDialog.Builder(dialogContext()).setTitle("Get ready").setMessage("Starting in "+config.countdown+"…").setNegativeButton("Cancel",(d,w)->{launching=false;captureConsent=null;}).setOnCancelListener(d->{launching=false;captureConsent=null;}).create();countdownDialog.show();
         final int[] left={config.countdown};
         handler.postDelayed(new Runnable(){public void run(){if(!launching||countdownDialog==null||!countdownDialog.isShowing())return;left[0]--;if(left[0]==0){countdownDialog.dismiss();countdownDialog=null;launchService();}else{countdownDialog.setMessage("Starting in "+left[0]+"…");handler.postDelayed(this,1000);}}},1000);
     }
@@ -207,9 +256,9 @@ public class MainActivity extends Activity {
         LinearLayout list=vertical();TextView count=text(clips.size()+" recordings",14,MUTED,true);list.addView(count);gap(list,12);
         LinearLayout filters=horizontal();TextView all=button("All",favoritesOnly?SOFT:ACCENT,()->{favoritesOnly=false;render();});filters.addView(all,new LinearLayout.LayoutParams(0,dp(43),1));
         TextView fav=button("Favorites",favoritesOnly?ACCENT:SOFT,()->{favoritesOnly=true;render();});LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(0,dp(43),1);fp.setMargins(dp(7),0,dp(7),0);filters.addView(fav,fp);
-        TextView sort=button("Sort",SOFT,()->new AlertDialog.Builder(this).setTitle("Sort recordings").setSingleChoiceItems(new String[]{"Newest","Name","Longest","Largest"},sortMode,(d,i)->{sortMode=i;d.dismiss();render();}).show());filters.addView(sort,new LinearLayout.LayoutParams(0,dp(43),1));add(body,filters,-2);gap(body,12);
+        TextView sort=button("Sort",SOFT,()->new AlertDialog.Builder(dialogContext()).setTitle("Sort recordings").setSingleChoiceItems(new String[]{"Newest","Name","Longest","Largest"},sortMode,(d,i)->{sortMode=i;d.dismiss();render();}).show());filters.addView(sort,new LinearLayout.LayoutParams(0,dp(43),1));add(body,filters,-2);gap(body,12);
         if(sortMode==1)clips.sort(Comparator.comparing(c->c.name,String.CASE_INSENSITIVE_ORDER));else if(sortMode==2)clips.sort((a,b)->Long.compare(b.ms,a.ms));else if(sortMode==3)clips.sort((a,b)->Long.compare(b.bytes,a.bytes));
-        EditText search=new EditText(this);search.setSingleLine();search.setHint("Search recordings");search.setTextSize(14);search.setTextColor(INK);search.setHintTextColor(MUTED);search.setPadding(dp(15),0,dp(15),0);search.setBackground(rounded(PANEL,18,BORDER));add(body,search,52);gap(body,12);add(body,list,-2);
+        EditText search=new EditText(dialogContext());search.setSingleLine();search.setHint("Search recordings");search.setTextSize(14);search.setTextColor(INK);search.setHintTextColor(MUTED);search.setPadding(dp(15),0,dp(15),0);search.setBackground(rounded(PANEL,18,BORDER));add(body,search,52);gap(body,12);add(body,list,-2);
         LinearLayout items=vertical();add(list,items,-2);
         java.util.function.Consumer<String> fill=q->{items.removeAllViews();for(Clip c:clips){if(favoritesOnly&&!StudioStore.favorite(this,c.uri))continue;if(!c.name.toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT))&&!StudioStore.note(this,c.uri).toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT)))continue;LinearLayout item=card();item.setPadding(dp(12),dp(12),dp(12),dp(12));LinearLayout line=horizontal();ImageView im=new ImageView(this);im.setBackground(rounded(SOFT,12,0));im.setScaleType(ImageView.ScaleType.CENTER_CROP);im.setImageResource(R.drawable.ic_brand);im.setClipToOutline(true);loadThumb(c,im);line.addView(im,new LinearLayout.LayoutParams(dp(72),dp(72)));
             LinearLayout info=vertical();info.setPadding(dp(12),0,dp(6),0);TextView name=text((StudioStore.favorite(this,c.uri)?"♥  ":"")+c.name,14,INK,true);name.setMaxLines(2);info.addView(name);gap(info,6);info.addView(text(CaptureService.format(c.ms)+"  •  "+String.format(Locale.US,"%.1f MB",c.bytes/1_000_000.0),12,MUTED,false));int moments=StudioStore.markers(this,c.uri).size();if(moments>0){gap(info,5);info.addView(text(moments+" moments",11,ACCENT,true));}line.addView(info,new LinearLayout.LayoutParams(0,-2,1));
@@ -222,13 +271,13 @@ public class MainActivity extends Activity {
         imageWorker.execute(()->{try{Bitmap bitmap=getContentResolver().loadThumbnail(c.uri,new Size(240,240),null);thumbs.put(key,bitmap);handler.post(()->{if(!isDestroyed()&&im.isAttachedToWindow())im.setImageBitmap(bitmap);});}catch(Exception ignored){}});
     }
     private void preview(Clip c){preview(c,0);}
-    private void preview(Clip c,long fromMs){if(CaptureService.active){toast("Finish recording before playback.");return;}VideoView vv=new VideoView(this);MediaController ctrl=new MediaController(this);ctrl.setAnchorView(vv);vv.setMediaController(ctrl);AlertDialog d=new AlertDialog.Builder(this).setTitle(c.name).setView(vv).setPositiveButton("Close",null).setNeutralButton("Share",(x,y)->share(c)).setNegativeButton("Open in player",(x,y)->openInPlayer(c)).create();d.setOnDismissListener(x->vv.stopPlayback());vv.setOnPreparedListener(player->{if(d.isShowing()){if(fromMs>0)vv.seekTo((int)Math.min(Integer.MAX_VALUE,fromMs));vv.start();}});vv.setOnErrorListener((player,what,extra)->{toast("Preview decoder could not play this file. Try Open in player.");return true;});d.show();vv.setVideoURI(c.uri);}
+    private void preview(Clip c,long fromMs){if(CaptureService.active){toast("Finish recording before playback.");return;}VideoView vv=new VideoView(this);MediaController ctrl=new MediaController(this);ctrl.setAnchorView(vv);vv.setMediaController(ctrl);AlertDialog d=new AlertDialog.Builder(dialogContext()).setTitle(c.name).setView(vv).setPositiveButton("Close",null).setNeutralButton("Share",(x,y)->share(c)).setNegativeButton("Open in player",(x,y)->openInPlayer(c)).create();d.setOnDismissListener(x->vv.stopPlayback());vv.setOnPreparedListener(player->{if(d.isShowing()){if(fromMs>0)vv.seekTo((int)Math.min(Integer.MAX_VALUE,fromMs));vv.start();}});vv.setOnErrorListener((player,what,extra)->{toast("Preview decoder could not play this file. Try Open in player.");return true;});d.show();vv.setVideoURI(c.uri);}
     private void openInPlayer(Clip c){try{Intent i=new Intent(Intent.ACTION_VIEW).setDataAndType(c.uri,"video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Play recording"));}catch(Exception ex){toast("No compatible video player found.");}}
     private void share(Clip c){Intent i=new Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM,c.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Share recording"));}
     private void clipMenu(Clip c){
         boolean fav=StudioStore.favorite(this,c.uri);
         String[] options={"Play","Moment timeline",fav?"Remove favorite":"Add to favorites","Creator notes","Quality inspector","Storyboard (PNG)","Share","Rename","Trim a copy","Export frame","Extract audio (M4A)","Video details","Delete"};
-        new AlertDialog.Builder(this).setTitle(c.name).setItems(options,(d,n)->{switch(n){
+        new AlertDialog.Builder(dialogContext()).setTitle(c.name).setItems(options,(d,n)->{switch(n){
             case 0:preview(c);break;case 1:moments(c);break;case 2:StudioStore.favorite(this,c.uri,!fav);render();break;
             case 3:notes(c);break;case 4:inspect(c);break;case 5:runEdit("Creating storyboard…",()->MediaTools.storyboard(this,c.uri,c.ms));break;
             case 6:share(c);break;case 7:rename(c);break;case 8:trim(c);break;case 9:frame(c);break;case 10:runEdit("Extracting audio…",()->MediaTools.exportAudio(this,c.uri));break;case 11:details(c);break;case 12:delete(c);break;}}).show();
@@ -255,13 +304,13 @@ public class MainActivity extends Activity {
             }
             if(!hasAudio)details+="\nAudio: None";
         }catch(Exception ignored){}finally{try{retriever.release();}catch(Exception ignored){}extractor.release();}
-        new AlertDialog.Builder(this).setTitle(c.name).setMessage(details).setPositiveButton("Done",null).show();
+        new AlertDialog.Builder(dialogContext()).setTitle(c.name).setMessage(details).setPositiveButton("Done",null).show();
     }
-    private void rename(Clip c){EditText e=new EditText(this);e.setSingleLine();e.setText(c.name.replaceFirst("(?i)\\.mp4$",""));new AlertDialog.Builder(this).setTitle("Rename recording").setView(e).setPositiveButton("Save",(d,n)->{String name=e.getText().toString().trim().replaceAll("[/\\\\]","_");if(name.isEmpty())return;try{ContentValues cv=new ContentValues();cv.put(MediaStore.Video.Media.DISPLAY_NAME,name+".mp4");getContentResolver().update(c.uri,cv,null,null);render();}catch(Exception ex){toast(ex.getMessage());}}).setNegativeButton("Cancel",null).show();}
-    private void delete(Clip c){new AlertDialog.Builder(this).setTitle("Delete recording?").setMessage(c.name+" will be permanently deleted.").setPositiveButton("Delete",(d,n)->{try{getContentResolver().delete(c.uri,null,null);StudioStore.clear(this,c.uri);render();}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
-    private void trim(Clip c){LinearLayout box=vertical();box.setPadding(dp(20),dp(12),dp(20),dp(8));EditText start=new EditText(this),end=new EditText(this);start.setInputType(8194);end.setInputType(8194);start.setHint("Start (seconds)");end.setHint("End (seconds)");start.setText("0");end.setText(String.format(Locale.US,"%.2f",c.ms/1000.0));box.addView(start);box.addView(end);box.addView(text("Creates a new MP4 starting at the nearest earlier keyframe. Original stays unchanged.",12,MUTED,false));
-        new AlertDialog.Builder(this).setTitle("Trim a copy").setView(box).setPositiveButton("Export",(d,n)->{try{double a=Double.parseDouble(start.getText().toString()),b=Double.parseDouble(end.getText().toString());if(!Double.isFinite(a)||!Double.isFinite(b)||a<0||b<=a||b>c.ms/1000.0+.05)throw new IllegalArgumentException("Choose a valid time range.");runEdit("Trimming…",()->MediaTools.trim(this,c.uri,(long)(a*1e6),(long)(b*1e6)));}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
-    private void frame(Clip c){EditText t=new EditText(this);t.setInputType(8194);t.setHint("Time (seconds)");t.setText("0");new AlertDialog.Builder(this).setTitle("Export screenshot from video").setView(t).setPositiveButton("Save PNG",(d,n)->{try{double v=Double.parseDouble(t.getText().toString());if(!Double.isFinite(v)||v<0||v>c.ms/1000.0)throw new IllegalArgumentException("Choose a valid time.");runEdit("Exporting frame…",()->MediaTools.frame(this,c.uri,(long)(v*1e6)));}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
+    private void rename(Clip c){EditText e=new EditText(dialogContext());e.setSingleLine();e.setText(c.name.replaceFirst("(?i)\\.mp4$",""));new AlertDialog.Builder(dialogContext()).setTitle("Rename recording").setView(e).setPositiveButton("Save",(d,n)->{String name=e.getText().toString().trim().replaceAll("[/\\\\]","_");if(name.isEmpty())return;try{ContentValues cv=new ContentValues();cv.put(MediaStore.Video.Media.DISPLAY_NAME,name+".mp4");getContentResolver().update(c.uri,cv,null,null);render();}catch(Exception ex){toast(ex.getMessage());}}).setNegativeButton("Cancel",null).show();}
+    private void delete(Clip c){new AlertDialog.Builder(dialogContext()).setTitle("Delete recording?").setMessage(c.name+" will be permanently deleted.").setPositiveButton("Delete",(d,n)->{try{getContentResolver().delete(c.uri,null,null);StudioStore.clear(this,c.uri);render();}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
+    private void trim(Clip c){LinearLayout box=vertical();box.setPadding(dp(20),dp(12),dp(20),dp(8));EditText start=new EditText(dialogContext()),end=new EditText(dialogContext());start.setInputType(8194);end.setInputType(8194);start.setHint("Start (seconds)");end.setHint("End (seconds)");start.setText("0");end.setText(String.format(Locale.US,"%.2f",c.ms/1000.0));box.addView(start);box.addView(end);box.addView(text("Creates a new MP4 starting at the nearest earlier keyframe. Original stays unchanged.",12,MUTED,false));
+        new AlertDialog.Builder(dialogContext()).setTitle("Trim a copy").setView(box).setPositiveButton("Export",(d,n)->{try{double a=Double.parseDouble(start.getText().toString()),b=Double.parseDouble(end.getText().toString());if(!Double.isFinite(a)||!Double.isFinite(b)||a<0||b<=a||b>c.ms/1000.0+.05)throw new IllegalArgumentException("Choose a valid time range.");runEdit("Trimming…",()->MediaTools.trim(this,c.uri,(long)(a*1e6),(long)(b*1e6)));}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
+    private void frame(Clip c){EditText t=new EditText(dialogContext());t.setInputType(8194);t.setHint("Time (seconds)");t.setText("0");new AlertDialog.Builder(dialogContext()).setTitle("Export screenshot from video").setView(t).setPositiveButton("Save PNG",(d,n)->{try{double v=Double.parseDouble(t.getText().toString());if(!Double.isFinite(v)||v<0||v>c.ms/1000.0)throw new IllegalArgumentException("Choose a valid time.");runEdit("Exporting frame…",()->MediaTools.frame(this,c.uri,(long)(v*1e6)));}catch(Exception e){toast(e.getMessage());}}).setNegativeButton("Cancel",null).show();}
     private void studio(){
         heading("Creator studio","Tools for your next edit.");
         LinearLayout feature=card();feature.setBackground(gradient(new int[]{CaptureTheme.blend(PANEL,ACCENT,.18f),PANEL},28,BORDER));
@@ -276,12 +325,12 @@ public class MainActivity extends Activity {
         if(CaptureService.active){toast("Finish the recording first.");return;}
         ArrayList<Clip> all=clips();if(all.isEmpty()){toast("Record a video first.");return;}
         String[] labels=new String[all.size()];for(int i=0;i<all.size();i++)labels[i]=all.get(i).name+"\n"+CaptureService.format(all.get(i).ms);
-        new AlertDialog.Builder(this).setTitle(title).setItems(labels,(d,i)->action.accept(all.get(i))).setNegativeButton("Cancel",null).show();
+        new AlertDialog.Builder(dialogContext()).setTitle(title).setItems(labels,(d,i)->action.accept(all.get(i))).setNegativeButton("Cancel",null).show();
     }
     private void themes(){
         if(launching)return;
         ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();list.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(list);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Theme collection").setView(scroll).setNegativeButton("Close",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(dialogContext()).setTitle("Theme collection").setView(scroll).setNegativeButton("Close",null).create();
         for(int start=0;start<CaptureTheme.ALL.length;start+=2){
             LinearLayout line=horizontal();
             for(int j=start;j<Math.min(start+2,CaptureTheme.ALL.length);j++){
@@ -289,7 +338,7 @@ public class MainActivity extends Activity {
                 LinearLayout tile=vertical();tile.setPadding(dp(12),dp(12),dp(12),dp(12));tile.setBackground(rounded(t.panel,20,selected?t.accent:t.border));
                 LinearLayout sample=horizontal();sample.setPadding(dp(8),dp(8),dp(8),dp(8));sample.setBackground(gradient(new int[]{CaptureTheme.blend(t.bg,t.accent,.12f),t.bg},14,0));View dot=new View(this);dot.setBackground(rounded(t.accent,100,0));sample.addView(dot,new LinearLayout.LayoutParams(dp(26),dp(26)));LinearLayout bars=vertical();bars.setPadding(dp(8),0,0,0);View bar=new View(this);bar.setBackground(rounded(t.ink,4,0));bars.addView(bar,new LinearLayout.LayoutParams(dp(39),dp(5)));gap(bars,5);View bar2=new View(this);bar2.setBackground(rounded(t.muted,4,0));bars.addView(bar2,new LinearLayout.LayoutParams(dp(28),dp(4)));sample.addView(bars);add(tile,sample,52);gap(tile,10);
                 tile.addView(text(t.name,15,t.ink,true));gap(tile,4);TextView desc=text(selected?"Selected":t.description,11,selected?t.accent:t.muted,false);desc.setMaxLines(2);tile.addView(desc);
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(4),dp(4),dp(4),dp(4));line.addView(tile,lp);tile.setContentDescription(t.name+(selected?", selected":""));tile.setOnClickListener(v->{dialog.dismiss();if(index!=CaptureTheme.index(this)){CaptureTheme.select(this,index);recreate();}});
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(4),dp(4),dp(4),dp(4));line.addView(tile,lp);tile.setContentDescription(t.name+(selected?", selected":""));tile.setOnClickListener(v->{dialog.dismiss();if(index!=CaptureTheme.index(this)){CaptureTheme.select(this,index);applyPalette(CaptureTheme.ALL[index]);try{render();applySystemBars();}catch(RuntimeException ex){recover(ex);}}});
             }
             add(list,line,-2);
         }
@@ -299,30 +348,30 @@ public class MainActivity extends Activity {
         if(CaptureService.active){toast("Stop recording before changing profiles.");return;}
         String[] names=StudioStore.names(this);
         String[] options=new String[names.length+1];options[0]="+ Save current settings as profile";System.arraycopy(names,0,options,1,names.length);
-        new AlertDialog.Builder(this).setTitle("Profile vault").setItems(options,(d,i)->{if(i==0){saveProfile();return;}String name=names[i-1];try{
+        new AlertDialog.Builder(dialogContext()).setTitle("Profile vault").setItems(options,(d,i)->{if(i==0){saveProfile();return;}String name=names[i-1];try{
             Config saved=StudioStore.loadProfile(this,name);String desc=(saved.resolution==0?"Native":saved.resolution+"p")+" • "+saved.fps+" FPS • "+saved.mbps+" Mbps\n"+audioName(saved.audio)+" • "+(saved.channels==2?"Stereo":"Mono");
-            new AlertDialog.Builder(this).setTitle(name).setMessage(desc).setPositiveButton("Apply",(x,y)->{if(CaptureService.active)return;config=saved;config.save(this);render();toast("Profile applied");}).setNeutralButton("Delete",(x,y)->new AlertDialog.Builder(this).setTitle("Delete profile?").setMessage(name).setPositiveButton("Delete",(a,b)->{StudioStore.deleteProfile(this,name);render();}).setNegativeButton("Cancel",null).show()).setNegativeButton("Cancel",null).show();
+            new AlertDialog.Builder(dialogContext()).setTitle(name).setMessage(desc).setPositiveButton("Apply",(x,y)->{if(CaptureService.active)return;config=saved;config.save(this);render();toast("Profile applied");}).setNeutralButton("Delete",(x,y)->new AlertDialog.Builder(dialogContext()).setTitle("Delete profile?").setMessage(name).setPositiveButton("Delete",(a,b)->{StudioStore.deleteProfile(this,name);render();}).setNegativeButton("Cancel",null).show()).setNegativeButton("Cancel",null).show();
         }catch(Exception ex){toast("Could not open profile.");}}).setNegativeButton("Close",null).show();
     }
     private void saveProfile(){
-        EditText input=new EditText(this);input.setSingleLine();input.setHint("e.g. Music demo");
-        new AlertDialog.Builder(this).setTitle("Save current recording setup").setView(input).setPositiveButton("Save",(d,i)->{
+        EditText input=new EditText(dialogContext());input.setSingleLine();input.setHint("e.g. Music demo");
+        new AlertDialog.Builder(dialogContext()).setTitle("Save current recording setup").setView(input).setPositiveButton("Save",(d,i)->{
             String name=input.getText().toString().trim();if(name.isEmpty()||name.length()>40){toast("Use a profile name of 1–40 characters.");return;}
-            for(String existing:StudioStore.names(this))if(existing.equalsIgnoreCase(name)){new AlertDialog.Builder(this).setTitle("Replace profile?").setMessage(existing).setPositiveButton("Replace",(x,y)->writeProfile(existing)).setNegativeButton("Cancel",null).show();return;}
+            for(String existing:StudioStore.names(this))if(existing.equalsIgnoreCase(name)){new AlertDialog.Builder(dialogContext()).setTitle("Replace profile?").setMessage(existing).setPositiveButton("Replace",(x,y)->writeProfile(existing)).setNegativeButton("Cancel",null).show();return;}
             if(StudioStore.names(this).length>=30){toast("Delete a profile before creating another.");return;}writeProfile(name);
         }).setNegativeButton("Cancel",null).show();
     }
     private void writeProfile(String name){try{StudioStore.saveProfile(this,name,Config.read(this));toast("Profile saved");render();}catch(Exception e){toast("Unable to save profile.");}}
     private void notes(Clip clip){
-        EditText e=new EditText(this);e.setGravity(Gravity.TOP|Gravity.START);e.setMinLines(4);e.setHint("Ideas, take notes, editing instructions…");e.setText(StudioStore.note(this,clip.uri));e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
-        new AlertDialog.Builder(this).setTitle("Creator notes").setView(e).setPositiveButton("Save",(d,i)->{StudioStore.note(this,clip.uri,e.getText().toString());render();}).setNegativeButton("Cancel",null).show();
+        EditText e=new EditText(dialogContext());e.setGravity(Gravity.TOP|Gravity.START);e.setMinLines(4);e.setHint("Ideas, take notes, editing instructions…");e.setText(StudioStore.note(this,clip.uri));e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
+        new AlertDialog.Builder(dialogContext()).setTitle("Creator notes").setView(e).setPositiveButton("Save",(d,i)->{StudioStore.note(this,clip.uri,e.getText().toString());render();}).setNegativeButton("Cancel",null).show();
     }
     private void moments(Clip clip){
         if(CaptureService.active){toast("Finish recording first.");return;}
         List<StudioStore.Marker> markers=StudioStore.markers(this,clip.uri);
         String[] labels=new String[markers.size()+1];labels[0]="+ Add a moment manually";
         for(int i=0;i<markers.size();i++){StudioStore.Marker m=markers.get(i);labels[i+1]=CaptureService.format(m.ms)+"  •  "+m.name;}
-        new AlertDialog.Builder(this).setTitle("Moment timeline · "+markers.size()).setItems(labels,(d,i)->{if(i==0)addMoment(clip,markers);else momentActions(clip,markers,i-1);}).setNeutralButton("Share chapters",(d,i)->{
+        new AlertDialog.Builder(dialogContext()).setTitle("Moment timeline · "+markers.size()).setItems(labels,(d,i)->{if(i==0)addMoment(clip,markers);else momentActions(clip,markers,i-1);}).setNeutralButton("Share chapters",(d,i)->{
             if(markers.isEmpty()){toast("Add a moment first.");return;}
             StringBuilder out=new StringBuilder(clip.name).append('\n');
             for(StudioStore.Marker m:markers)out.append(CaptureService.format(m.ms)).append("  ").append(m.name).append('\n');
@@ -331,24 +380,24 @@ public class MainActivity extends Activity {
     }
     private void addMoment(Clip clip,List<StudioStore.Marker> markers){
         if(markers.size()>=250){toast("Moment limit reached.");return;}
-        LinearLayout box=vertical();box.setPadding(dp(18),0,dp(18),dp(8));EditText time=new EditText(this),name=new EditText(this);time.setInputType(8194);time.setHint("Time in seconds");name.setSingleLine();name.setHint("Moment name");box.addView(time);box.addView(name);
-        new AlertDialog.Builder(this).setTitle("Add moment").setView(box).setPositiveButton("Add",(d,i)->{try{double sec=Double.parseDouble(time.getText().toString());if(!Double.isFinite(sec)||sec<0||sec*1000>=clip.ms)throw new IllegalArgumentException();String n=name.getText().toString().trim();markers.add(new StudioStore.Marker((long)(sec*1000),n.isEmpty()?"Moment "+(markers.size()+1):n.substring(0,Math.min(n.length(),80))));StudioStore.saveMarkers(this,clip.uri,markers);render();moments(clip);}catch(Exception e){toast("Enter a valid time inside the recording.");}}).setNegativeButton("Cancel",null).show();
+        LinearLayout box=vertical();box.setPadding(dp(18),0,dp(18),dp(8));EditText time=new EditText(dialogContext()),name=new EditText(dialogContext());time.setInputType(8194);time.setHint("Time in seconds");name.setSingleLine();name.setHint("Moment name");box.addView(time);box.addView(name);
+        new AlertDialog.Builder(dialogContext()).setTitle("Add moment").setView(box).setPositiveButton("Add",(d,i)->{try{double sec=Double.parseDouble(time.getText().toString());if(!Double.isFinite(sec)||sec<0||sec*1000>=clip.ms)throw new IllegalArgumentException();String n=name.getText().toString().trim();markers.add(new StudioStore.Marker((long)(sec*1000),n.isEmpty()?"Moment "+(markers.size()+1):n.substring(0,Math.min(n.length(),80))));StudioStore.saveMarkers(this,clip.uri,markers);render();moments(clip);}catch(Exception e){toast("Enter a valid time inside the recording.");}}).setNegativeButton("Cancel",null).show();
     }
     private void momentActions(Clip clip,List<StudioStore.Marker> markers,int position){
         StudioStore.Marker m=markers.get(position);
-        new AlertDialog.Builder(this).setTitle(CaptureService.format(m.ms)+" · "+m.name).setItems(new String[]{"Play from moment","Export highlight (5s before / 10s after)","Export frame","Rename moment","Delete moment"},(d,i)->{
+        new AlertDialog.Builder(dialogContext()).setTitle(CaptureService.format(m.ms)+" · "+m.name).setItems(new String[]{"Play from moment","Export highlight (5s before / 10s after)","Export frame","Rename moment","Delete moment"},(d,i)->{
             if(i==0)preview(clip,m.ms);
             else if(i==1){long from=Math.max(0,m.ms-5000),to=Math.min(clip.ms,m.ms+10000);if(to<=from){toast("No video at this moment.");return;}runEdit("Exporting highlight…",()->MediaTools.trim(this,clip.uri,from*1000,to*1000));}
             else if(i==2)runEdit("Exporting moment…",()->MediaTools.frame(this,clip.uri,m.ms*1000));
-            else if(i==3){EditText name=new EditText(this);name.setSingleLine();name.setText(m.name);name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});new AlertDialog.Builder(this).setTitle("Rename moment").setView(name).setPositiveButton("Save",(x,y)->{String n=name.getText().toString().trim();if(!n.isEmpty()){markers.set(position,new StudioStore.Marker(m.ms,n));StudioStore.saveMarkers(this,clip.uri,markers);moments(clip);}}).setNegativeButton("Cancel",null).show();}
-            else new AlertDialog.Builder(this).setTitle("Delete moment?").setPositiveButton("Delete",(x,y)->{markers.remove(position);StudioStore.saveMarkers(this,clip.uri,markers);render();moments(clip);}).setNegativeButton("Cancel",null).show();
+            else if(i==3){EditText name=new EditText(dialogContext());name.setSingleLine();name.setText(m.name);name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});new AlertDialog.Builder(dialogContext()).setTitle("Rename moment").setView(name).setPositiveButton("Save",(x,y)->{String n=name.getText().toString().trim();if(!n.isEmpty()){markers.set(position,new StudioStore.Marker(m.ms,n));StudioStore.saveMarkers(this,clip.uri,markers);moments(clip);}}).setNegativeButton("Cancel",null).show();}
+            else new AlertDialog.Builder(dialogContext()).setTitle("Delete moment?").setPositiveButton("Delete",(x,y)->{markers.remove(position);StudioStore.saveMarkers(this,clip.uri,markers);render();moments(clip);}).setNegativeButton("Cancel",null).show();
         }).setNegativeButton("Back",(d,i)->moments(clip)).show();
     }
     private void inspect(Clip clip){
         if(CaptureService.active){toast("Finish recording before analyzing.");return;}
         ProgressDialog progress=new ProgressDialog(this);progress.setMessage("Reading actual video and audio sample timing…");progress.setCancelable(false);progress.show();
         new Thread(()->{String report;try{report=ClipInspector.inspect(this,clip.uri);}catch(Exception ex){report="Could not inspect recording: "+ex.getMessage();}String result=report;
-            runOnUiThread(()->{if(isDestroyed()||isFinishing())return;progress.dismiss();new AlertDialog.Builder(this).setTitle("Quality inspector").setMessage(result).setPositiveButton("Done",null).setNeutralButton("Copy report",(d,i)->{android.content.ClipboardManager cm=getSystemService(android.content.ClipboardManager.class);cm.setPrimaryClip(ClipData.newPlainText("Capture report",result));toast("Report copied");}).show();});
+            runOnUiThread(()->{if(isDestroyed()||isFinishing())return;progress.dismiss();new AlertDialog.Builder(dialogContext()).setTitle("Quality inspector").setMessage(result).setPositiveButton("Done",null).setNeutralButton("Copy report",(d,i)->{android.content.ClipboardManager cm=getSystemService(android.content.ClipboardManager.class);cm.setPrimaryClip(ClipData.newPlainText("Capture report",result));toast("Report copied");}).show();});
         },"capture-inspector").start();
     }
     interface EditTask{void execute() throws Exception;}
