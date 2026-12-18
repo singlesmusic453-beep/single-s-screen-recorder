@@ -49,9 +49,15 @@ public class MainActivity extends Activity {
         super.onCreate(b);pro=new Pro(this);
         initializing=true;
         android.content.SharedPreferences startup=getSharedPreferences("startup_health",0);
-        boolean interrupted=startup.getBoolean("pending",false);
+        // A second Activity in the same process is not a crash. Recover only after
+        // repeated interruptions in separate processes or a known layout failure.
+        boolean pending=startup.getBoolean("pending",false);
+        int pid=android.os.Process.myPid();
+        int failures=pending?startup.getInt("attempts",1):0;
+        boolean newProcess=pid!=startup.getInt("pid",-1);
+        boolean interrupted=pending&&newProcess&&(failures>=2||startup.contains("last_error"));
         if(interrupted){launchError=startup.getString("last_error","Previous startup did not finish.");recoveryMode=true;}
-        startup.edit().putBoolean("pending",true).commit();
+        startup.edit().putBoolean("pending",true).putInt("attempts",newProcess?failures+1:Math.max(1,failures)).putInt("pid",pid).commit();
         applyPalette(recoveryMode?CaptureTheme.ALL[0]:CaptureTheme.selected(this));
         try{
             config=Config.read(this);
@@ -62,7 +68,7 @@ public class MainActivity extends Activity {
         }
         initializing=false;
         // Wait until after the first layout. No InsetsController call before a view is attached.
-        handler.postDelayed(()->{if(!isFinishing()&&!isDestroyed()){startup.edit().putBoolean("pending",false).apply();applySystemBars();}},1200);
+        handler.postDelayed(()->{if(!isFinishing()&&!isDestroyed()){startup.edit().putBoolean("pending",false).remove("attempts").apply();applySystemBars();}},1200);
         if(!recoveryMode&&b==null&&getIntent().getBooleanExtra("quickRecord",false))handler.postDelayed(this::begin,350);
     }
     private void applyPalette(CaptureTheme value){
@@ -97,7 +103,7 @@ public class MainActivity extends Activity {
         TextView message=new TextView(this);message.setText("Recovery mode\nYour recordings and recording settings are retained. Retry the normal interface with the default theme.");message.setTextColor(0xffcccccc);message.setTextSize(15);message.setPadding(0,dp(18),0,dp(18));layout.addView(message);
         Button retry=new Button(this);retry.setText("Retry normal interface");retry.setOnClickListener(v->{CaptureTheme.select(this,0);recoveryMode=false;applyPalette(CaptureTheme.ALL[0]);try{config=Config.read(this);page=0;render();if(recoveryMode)return;applySystemBars();getSharedPreferences("startup_health",0).edit().remove("last_error").putBoolean("pending",false).apply();}catch(RuntimeException ex){recover(ex);}});layout.addView(retry,new LinearLayout.LayoutParams(-1,-2));
         Button start=new Button(this);start.setText("Start / stop recording");start.setOnClickListener(v->{if(CaptureService.active)send(CaptureService.STOP);else begin();});layout.addView(start,new LinearLayout.LayoutParams(-1,-2));
-        Button copy=new Button(this);copy.setText("Copy error report");copy.setOnClickListener(v->{android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("Single S launch report","Capture 7.0 • Android "+Build.VERSION.SDK_INT+" • "+reason));Toast.makeText(this,"Error report copied",Toast.LENGTH_SHORT).show();});layout.addView(copy,new LinearLayout.LayoutParams(-1,-2));setContentView(layout);
+        Button copy=new Button(this);copy.setText("Copy error report");copy.setOnClickListener(v->{android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("Single S launch report","Capture 7.1 • Android "+Build.VERSION.SDK_INT+" • "+reason));Toast.makeText(this,"Error report copied",Toast.LENGTH_SHORT).show();});layout.addView(copy,new LinearLayout.LayoutParams(-1,-2));setContentView(layout);
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(recoveryMode)return;if(i.getBooleanExtra("library",false)){page=1;render();}else if(i.getBooleanExtra("quickRecord",false)){page=0;render();begin();}}
     @Override protected void onResume(){super.onResume();if(!recoveryMode&&config!=null&&!initializing){try{config=Config.read(this);if(page==1)render();else refreshState();}catch(RuntimeException ex){recover(ex);}}handler.removeCallbacks(statusRefresh);handler.post(statusRefresh);}
