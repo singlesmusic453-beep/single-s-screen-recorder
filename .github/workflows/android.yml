@@ -45,11 +45,15 @@ jobs:
         run: |
           javac -d /tmp/editor app/src/main/java/com/singlesmusic/capture/EditPlan.java tests/EditPlanTest.java
           java -cp /tmp/editor com.singlesmusic.capture.EditPlanTest
+      - name: Check facecam aspect ratios and rotation
+        run: |
+          javac -d /tmp/face app/src/main/java/com/singlesmusic/capture/FaceGeometry.java tests/FaceGeometryTest.java
+          java -cp /tmp/face com.singlesmusic.capture.FaceGeometryTest
       - name: Compile debug APK
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Single-S-Capture-v7.0
+          name: Single-S-Capture-v7.1
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Run Android lint
@@ -65,7 +69,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Single-S-Capture-v7.0
+          name: Single-S-Capture-v7.1
           path: smoke-apk
       - name: Check emulator hardware support
         id: kvm

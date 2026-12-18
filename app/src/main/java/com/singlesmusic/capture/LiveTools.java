@@ -3,6 +3,7 @@ import android.content.*;
 import android.view.*;
 import android.graphics.*;
 import android.hardware.*;
+import android.hardware.display.DisplayManager;
 import android.widget.*;
 import android.provider.Settings;
 import java.util.*;
@@ -11,6 +12,31 @@ final class LiveTools implements SensorEventListener {
  final CaptureService c;final Pro p;final WindowManager wm;final SensorManager sm;
  TextureView face;android.hardware.Camera camera;Ink ink;long last;
  final Runnable mark;
+ private int sensorAngle,previewWidth,previewHeight,lastAngle=-1;
+ private DisplayManager displays;
+ private final DisplayManager.DisplayListener rotations=new DisplayManager.DisplayListener(){
+  public void onDisplayAdded(int id){}
+  public void onDisplayRemoved(int id){}
+  public void onDisplayChanged(int id){
+   if(face!=null&&camera!=null&&id==wm.getDefaultDisplay().getDisplayId())
+    resizePreview(face.getWidth(),face.getHeight());
+  }
+ };
+ private void resizePreview(int width,int height){
+  if(face==null||camera==null||width<=0||height<=0)return;
+  try{fitPreview(width,height);}catch(RuntimeException e){
+   android.util.Log.w("SingleSCapture","Cannot update front camera orientation",e);
+   release();Toast.makeText(c,"Facecam interrupted. Screen recording continues.",Toast.LENGTH_LONG).show();
+  }
+ }
+ private void fitPreview(int width,int height){
+  int angle=FaceGeometry.frontRotation(sensorAngle,wm.getDefaultDisplay().getRotation());
+  if(angle!=lastAngle){camera.setDisplayOrientation(angle);lastAngle=angle;}
+  FaceGeometry fit=new FaceGeometry(previewWidth,previewHeight,angle,width,height);
+  Matrix matrix=new Matrix();
+  matrix.setScale(fit.scaleX,fit.scaleY,width*.5f,height*.5f);
+  face.setTransform(matrix);
+ }
  LiveTools(CaptureService c,Runnable mark){this.c=c;this.mark=mark;p=new Pro(c);wm=c.getSystemService(WindowManager.class);sm=c.getSystemService(SensorManager.class);}
  WindowManager.LayoutParams layout(int w,int h){
   WindowManager.LayoutParams l=new WindowManager.LayoutParams(w,h,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT);
@@ -31,17 +57,26 @@ final class LiveTools implements SensorEventListener {
       android.hardware.Camera.CameraInfo info=new android.hardware.Camera.CameraInfo();
       for(int j=0;j<android.hardware.Camera.getNumberOfCameras();j++){android.hardware.Camera.getCameraInfo(j,info);if(info.facing==1){camera=android.hardware.Camera.open(j);break;}}
       if(camera==null)throw new IllegalStateException();
-      camera.setDisplayOrientation((360-(info.orientation+wm.getDefaultDisplay().getRotation()*90)%360)%360);
+      sensorAngle=info.orientation;
+      android.hardware.Camera.Size actual=camera.getParameters().getPreviewSize();
+      previewWidth=actual.width;previewHeight=actual.height;
+      fitPreview(w,h);
+      displays=c.getSystemService(DisplayManager.class);
+      displays.registerDisplayListener(rotations,new android.os.Handler(android.os.Looper.getMainLooper()));
       camera.setPreviewTexture(t);camera.startPreview();
      }catch(Exception e){release();Toast.makeText(c,"Front camera unavailable",Toast.LENGTH_LONG).show();}
     }
     public boolean onSurfaceTextureDestroyed(SurfaceTexture t){release();return true;}
     public void onSurfaceTextureUpdated(SurfaceTexture t){}
-    public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
+    public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){resizePreview(w,h);}
    });wm.addView(face,l);
   }catch(Exception e){release();Toast.makeText(c,"Facecam unavailable",Toast.LENGTH_SHORT).show();}
  }
- void release(){if(camera!=null){camera.release();camera=null;}}
+ void release(){
+  if(displays!=null){displays.unregisterDisplayListener(rotations);displays=null;}
+  lastAngle=-1;
+  if(camera!=null){camera.release();camera=null;}
+ }
  void draw(){
   if(ink!=null){remove(ink);ink=null;return;}
   if(!Settings.canDrawOverlays(c))return;
