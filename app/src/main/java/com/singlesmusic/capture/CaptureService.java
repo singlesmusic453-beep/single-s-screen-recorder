@@ -62,7 +62,6 @@ public class CaptureService extends Service {
         if(pauseButton!=null)pauseButton.setText(paused?"▶":"Ⅱ");
         if(Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
             getSystemService(NotificationManager.class).notify(12,notification());
-        broadcast();
         main.postDelayed(this,1000);
     }};
     @Override public void onCreate(){

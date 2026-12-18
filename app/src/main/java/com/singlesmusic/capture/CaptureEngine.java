@@ -273,11 +273,14 @@ final class CaptureEngine implements Runnable {
         backup(s.isVideo,ByteBuffer.wrap(s.bytes),s.info);muxer.writeSampleData(s.isVideo?videoTrack:audioTrack,ByteBuffer.wrap(s.bytes),s.info);
         if(s.isVideo)videoSamples++;
     }
+    // Each encoder has its own drain thread. Never share mutable metadata across them.
+    private final MediaCodec.BufferInfo videoInfo=new MediaCodec.BufferInfo(), audioInfo=new MediaCodec.BufferInfo();
     private boolean drain(MediaCodec codec,boolean v){
         if(codec==null)return true;
-        MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
+        MediaCodec.BufferInfo info=v?videoInfo:audioInfo;
         for(int j=0;j<24;j++){
-            int n=codec.dequeueOutputBuffer(info,0);
+            // Block only on the first video sample. Audio must keep feeding its input.
+            int n=codec.dequeueOutputBuffer(info,v&&j==0&&!stop?12000:0);
             if(n==MediaCodec.INFO_TRY_AGAIN_LATER)return false;
             if(n==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
                 synchronized(muxLock){MediaFormat fmt=codec.getOutputFormat();if(backups!=null){if(v)backups.video=fmt;else backups.audio=fmt;}int track=muxer.addTrack(fmt);if(v)videoTrack=track;else audioTrack=track;startMuxIfReady();}continue;
@@ -331,7 +334,7 @@ final class CaptureEngine implements Runnable {
                 if(stopAt>0&&SystemClock.elapsedRealtime()-stopAt>12000)throw new IllegalStateException("Encoder did not finalize in time.");
                 if(!stop&&config.limit>0&&elapsed()>=config.limit*60_000L)stop=true;
                 if(!stop&&pro.on("seconds")&&elapsed()>=pro.n("seconds")*1000L)stop=true;
-                SystemClock.sleep(4);
+                if(stop||videoEos)SystemClock.sleep(4);
             }
             if(!muxStarted||videoSamples==0)throw new IllegalStateException("No video frames captured.");
             synchronized(muxLock){muxer.stop();muxStarted=false;}saved=true;

@@ -12,7 +12,7 @@ final class LiveTools implements SensorEventListener {
  final CaptureService c;final Pro p;final WindowManager wm;final SensorManager sm;
  TextureView face;android.hardware.Camera camera;Ink ink;long last;
  final Runnable mark;
- private int sensorAngle,previewWidth,previewHeight,lastAngle=-1;
+ private int sensorAngle,previewWidth,previewHeight,lastAngle=-1,lastWidth,lastHeight;
  private DisplayManager displays;
  private final DisplayManager.DisplayListener rotations=new DisplayManager.DisplayListener(){
   public void onDisplayAdded(int id){}
@@ -31,11 +31,13 @@ final class LiveTools implements SensorEventListener {
  }
  private void fitPreview(int width,int height){
   int angle=FaceGeometry.frontRotation(sensorAngle,wm.getDefaultDisplay().getRotation());
+  if(angle==lastAngle&&width==lastWidth&&height==lastHeight)return;
   if(angle!=lastAngle){camera.setDisplayOrientation(angle);lastAngle=angle;}
   FaceGeometry fit=new FaceGeometry(previewWidth,previewHeight,angle,width,height);
   Matrix matrix=new Matrix();
   matrix.setScale(fit.scaleX,fit.scaleY,width*.5f,height*.5f);
   face.setTransform(matrix);
+  lastWidth=width;lastHeight=height;
  }
  LiveTools(CaptureService c,Runnable mark){this.c=c;this.mark=mark;p=new Pro(c);wm=c.getSystemService(WindowManager.class);sm=c.getSystemService(SensorManager.class);}
  WindowManager.LayoutParams layout(int w,int h){
@@ -58,12 +60,9 @@ final class LiveTools implements SensorEventListener {
       for(int j=0;j<android.hardware.Camera.getNumberOfCameras();j++){android.hardware.Camera.getCameraInfo(j,info);if(info.facing==1){camera=android.hardware.Camera.open(j);break;}}
       if(camera==null)throw new IllegalStateException();
       sensorAngle=info.orientation;
-      android.hardware.Camera.Size actual=camera.getParameters().getPreviewSize();
-      previewWidth=actual.width;previewHeight=actual.height;
-      fitPreview(w,h);
+      startPreview(t,w,h);
       displays=c.getSystemService(DisplayManager.class);
       displays.registerDisplayListener(rotations,new android.os.Handler(android.os.Looper.getMainLooper()));
-      camera.setPreviewTexture(t);camera.startPreview();
      }catch(Exception e){release();Toast.makeText(c,"Front camera unavailable",Toast.LENGTH_LONG).show();}
     }
     public boolean onSurfaceTextureDestroyed(SurfaceTexture t){release();return true;}
@@ -71,6 +70,35 @@ final class LiveTools implements SensorEventListener {
     public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){resizePreview(w,h);}
    });wm.addView(face,l);
   }catch(Exception e){release();Toast.makeText(c,"Facecam unavailable",Toast.LENGTH_SHORT).show();}
+ }
+ private void startPreview(SurfaceTexture texture,int w,int h) throws java.io.IOException {
+  android.hardware.Camera.Parameters original=camera.getParameters();
+  android.hardware.Camera.Size initial=original.getPreviewSize();
+  FacePreviewPlan plan=new FacePreviewPlan(initial.width,initial.height,Math.max(w,h));
+  List<android.hardware.Camera.Size> sizes=original.getSupportedPreviewSizes();
+  if(sizes!=null)for(android.hardware.Camera.Size size:sizes)plan.consider(size.width,size.height);
+  if(plan.width!=initial.width){
+   try{
+    android.hardware.Camera.Parameters params=camera.getParameters();
+    params.setPreviewSize(plan.width,plan.height);
+    camera.setParameters(params);
+    beginPreview(texture,w,h);
+    return;
+   }catch(RuntimeException|java.io.IOException rejected){
+    android.util.Log.w("SingleSCapture","Restoring default preview",rejected);
+    try{camera.stopPreview();}catch(RuntimeException ignored){}
+    camera.setParameters(original);
+    lastAngle=-1;
+   }
+  }
+  beginPreview(texture,w,h);
+ }
+ private void beginPreview(SurfaceTexture texture,int w,int h) throws java.io.IOException {
+  android.hardware.Camera.Size actual=camera.getParameters().getPreviewSize();
+  previewWidth=actual.width;previewHeight=actual.height;
+  fitPreview(w,h);
+  camera.setPreviewTexture(texture);
+  camera.startPreview();
  }
  void release(){
   if(displays!=null){displays.unregisterDisplayListener(rotations);displays=null;}
